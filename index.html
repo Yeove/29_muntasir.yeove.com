@@ -7,7 +7,7 @@
   <meta name="description" content="The official home of Yahya Muntasir Al Hussain.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Inter:wght@400;500&family=Montserrat:wght@800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Inter:wght@400;500&family=Montserrat:wght@800&family=Caveat:wght@600&display=swap" rel="stylesheet">
   <style>
     :root {
       --bg-1: #fff4e6;
@@ -28,12 +28,16 @@
       min-height: 100vh;
       min-height: 100dvh;
     }
+    /* the header's words are drawn in the 3D scene, on a see-through plane (the scene shows behind them, and things fly in
+       front); the header itself stays, unseen, where it always was: for screen readers, and to say where the words go */
     header {
       text-align: center;
       padding: clamp(1.5rem, 5vh, 3.5rem) 1.25rem 0;
-      position: relative;
+      position: fixed;
+      top: 0; left: 0; right: 0;
       z-index: 2;
       pointer-events: none;
+      opacity: 0;
     }
     .eyebrow {
       font-size: 0.8rem;
@@ -57,8 +61,8 @@
     }
 
     #stage {
-      position: relative;
-      min-height: 0;
+      position: fixed;
+      inset: 0;
     }
     #stage canvas {
       position: absolute;
@@ -78,21 +82,6 @@
     }
     #loading.hidden { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.4s, visibility 0s 0.4s; }
 
-    footer {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 1rem;
-      padding: 1rem 1.5rem 1.4rem;
-      font-size: 0.85rem;
-      color: var(--ink-soft);
-      position: relative;
-      z-index: 2;
-    }
-    .hint { opacity: 0.85; }
-    @media (max-width: 520px) {
-      footer { flex-direction: column; text-align: center; gap: 0.35rem; }
-    }
   </style>
 </head>
 <body>
@@ -106,9 +95,6 @@
     <div id="loading">Fetching the cat…</div>
   </main>
 
-  <footer>
-    <span class="hint" id="hint">Drag the cat right and let go to toss it at the wall · Right-click for an auto-toss · Click to squish</span>
-  </footer>
 
   <script type="importmap">
     {
@@ -129,7 +115,6 @@
     const stage = document.getElementById("stage");
     const loadingEl = document.getElementById("loading");
     const touchFirst = window.matchMedia("(pointer: coarse)").matches;
-    if (touchFirst) document.getElementById("hint").textContent = "Drag the cat toward the wall and let go to toss it · Tap to squish";
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const UP = new THREE.Vector3(0, 1, 0);
 
@@ -401,14 +386,99 @@
     const home = new THREE.Vector3(0, 0.41, 0);
     let wallR = 0.25;
 
-    // ---------- framing: fit the cat, wall and sign on any screen shape ----------
+    // ---------- "Touch to pet the cat": a handwritten note, and a doodled arrow from it down to the cat, till you touch it ----------
+    // Drawn on a see-through plane up and to the left of the cat, facing you; the arrow's tip (the plane's bottom right
+    // corner) just over the cat's back. It fades away the first time you touch the cat.
+    const PET = { W: 1.15, H: 0.58 };   // (the plane, m)
+    const petCanvas = document.createElement("canvas");
+    petCanvas.width = 1024; petCanvas.height = Math.round(1024 * PET.H / PET.W);
+    const petTex = new THREE.CanvasTexture(petCanvas);
+    petTex.colorSpace = THREE.SRGBColorSpace;
+    petTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const petNote = new THREE.Mesh(new THREE.PlaneGeometry(PET.W, PET.H),
+      new THREE.MeshBasicMaterial({ map: petTex, transparent: true, depthWrite: false, toneMapped: false }));
+    petNote.geometry.translate(-PET.W / 2, PET.H / 2, 0);   // (its origin at the arrow's tip: the bottom right corner)
+    const petSign = new THREE.Group();   // at the tip, facing the camera
+    petSign.add(petNote);
+    scene.add(petSign);
+    function drawPetNote() {
+      const c = petCanvas.getContext("2d");
+      const W = petCanvas.width, H = petCanvas.height;
+      c.clearRect(0, 0, W, H);
+      c.fillStyle = c.strokeStyle = "#111111";
+      c.textBaseline = "alphabetic";
+      c.font = `600 ${Math.round(H * 0.24)}px "Caveat", "Comic Sans MS", cursive`;
+      c.save();
+      c.translate(W * 0.04, H * 0.3);
+      c.rotate(-0.06);   // (written a little uphill)
+      c.fillText("Touch to pet the cat", 0, 0);
+      c.restore();
+      // the arrow: a wobbly hand-drawn curve from under the words, round and down to the tip, and a two-stroke head
+      const lw = H * 0.022;
+      c.lineWidth = lw;
+      c.lineCap = c.lineJoin = "round";
+      const tip = { x: W - lw * 1.5, y: H - lw * 1.5 };
+      const from = { x: W * 0.5, y: H * 0.42 };
+      const c1 = { x: W * 0.78, y: H * 0.36 }, c2 = { x: W * 0.9, y: H * 0.62 };
+      const pt = (t) => {   // (the curve, and a little wobble: drawn by hand)
+        const u = 1 - t;
+        const x = u * u * u * from.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * tip.x;
+        const y = u * u * u * from.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * tip.y;
+        return { x: x + Math.sin(t * 23) * lw * 0.25, y: y + Math.sin(t * 17 + 1) * lw * 0.25 };
+      };
+      c.beginPath();
+      for (let i = 0; i <= 60; i++) { const q = pt(i / 60); i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y); }
+      c.stroke();
+      const a = pt(0.93), dx = tip.x - a.x, dy = tip.y - a.y, l = Math.hypot(dx, dy) || 1;
+      const ux = dx / l, uy = dy / l, head = H * 0.12;
+      for (const turn of [0.5, -0.5]) {
+        const cs = Math.cos(Math.PI + turn), sn = Math.sin(Math.PI + turn);
+        c.beginPath();
+        c.moveTo(tip.x, tip.y);
+        c.lineTo(tip.x + (ux * cs - uy * sn) * head, tip.y + (ux * sn + uy * cs) * head);
+        c.stroke();
+      }
+      petTex.needsUpdate = true;
+    }
+    drawPetNote();
+    document.fonts.load('600 60px "Caveat"').then(drawPetNote).catch(() => {});
+    let petPoints = [], petGone = false, petFade = -1;
+    function placePet() {   // the arrow's tip just up and to the left of the cat's back (as it is now: its size known once it's loaded)
+      petSign.position.set(-0.28, half.y * 2 + 0.05, 0.12);
+      petPoints = petGone ? [] : [petSign.position.clone(), petSign.position.clone().add(new THREE.Vector3(-PET.W, PET.H, 0))];
+    }
+    function dismissPet() {   // touched the cat: the note fades away
+      if (petGone) return;
+      petGone = true;
+      petFade = 0;
+      petPoints = [];
+    }
+    function updatePet(dt, t) {
+      if (!petSign.parent) return;
+      petSign.rotation.y = Math.atan2(camera.position.x - petSign.position.x, camera.position.z - petSign.position.z);   // (facing you)
+      petNote.position.set(1, -1, 0).multiplyScalar(reduceMotion ? 0 : Math.max(0, Math.sin(t * 4)) * 0.02);   // (nudging toward the cat)
+      if (petFade >= 0) {
+        petFade += dt / 0.4;
+        petNote.material.opacity = Math.max(0, 1 - petFade);
+        if (petFade >= 1) { scene.remove(petSign); petNote.material.dispose(); petTex.dispose(); petFade = -1; }
+      }
+    }
+
+    // ---------- framing: fit the cat, wall and sign on any screen shape (below the title) ----------
     const camOffset = new THREE.Vector3(0, 0.38, 2.1);   // the original desktop framing
+    const headerEl = document.querySelector("header");
+    let band = { top: 0.95, bot: -0.95 };   // (the part of the view below the title, in -1..1)
     function frame() {
+      placePet();
+      const vh = stage.clientHeight || 1;
+      const hb = headerEl.getBoundingClientRect().bottom, fh = 0;
+      band = { top: 1 - 2 * (hb + 8) / vh, bot: -1 + 2 * (fh + 6) / vh };
       const pts = [
         new THREE.Vector3(-0.5, 0, 0), new THREE.Vector3(-0.5, half.y * 2, 0), new THREE.Vector3(0, half.y * 2, 0.5),
         ...[-1, 1].flatMap((s) => [0, wallH].map((y) =>
           new THREE.Vector3(s * wallW / 2, y, 0).applyQuaternion(wallQ).add(wallOrigin))),
         ...arrowPoints,
+        ...petPoints,
       ];
       const tgt = new THREE.Vector3(), v = new THREE.Vector3();
       let best = { s: 1.2, k: 5 };
@@ -418,7 +488,7 @@
           camera.position.copy(tgt).addScaledVector(camOffset, k);
           camera.lookAt(tgt);
           camera.updateMatrixWorld();
-          if (pts.every((p) => { v.copy(p).project(camera); return Math.abs(v.x) < 0.95 && Math.abs(v.y) < 0.95; })) {
+          if (pts.every((p) => { v.copy(p).project(camera); return Math.abs(v.x) < 0.95 && v.y < band.top && v.y > band.bot; })) {
             if (k < best.k - 0.02) best = { s, k };
             break;
           }
@@ -557,7 +627,7 @@
         const xs = [-0.75, 0.75].map((o) => q.copy(p).addScaledVector(camRight, o).project(camera).x);
         const lo = Math.min(...xs), hi = Math.max(...xs);
         const ys = q.copy(p).project(camera).y, top = q.copy(p).setY(0.6).project(camera).y;
-        const onScreen = lo > -0.8 && hi < 0.8 && ys > -0.8 && top < 0.8;
+        const onScreen = lo > -0.8 && hi < 0.8 && ys > band.bot + 0.1 && top < band.top - 0.1;
         const clearOfWall = lo > wallMaxX + 0.02 || hi < wallMinX - 0.02;
         return onScreen && clearOfWall;
       };
@@ -681,6 +751,7 @@
 
     // Right-click: toss the cat at the wall (while holding it, or straight off the ground)
     function tossAtWall() {
+      dismissPet();
       if (state === "held") endHold();
       else if (state === "idle") pivot.position.y += 0.1;      // hop off the ground first
       else if (state === "flying") pivot.position.set(catBody.position.x, catBody.position.y, catBody.position.z);
@@ -702,6 +773,7 @@
       const hit = hitCat(e);
       if (!hit) return;
       e.preventDefault();
+      dismissPet();
       try { canvas.setPointerCapture(e.pointerId); } catch {}
       activePointer = e.pointerId;
       stateBeforeGrab = state;
@@ -772,13 +844,88 @@
     canvas.addEventListener("pointerup", release);
     canvas.addEventListener("pointercancel", release);
 
+    // ---------- the title, in the scene ----------
+    // The header's words, drawn where the browser lays them out (each word at its own spot, in its own font and colour)
+    // onto a see-through plane that covers just that part of the view: the scene shows round the letters, and the
+    // letters are drawn over everything (anything flying up there passes behind them).
+    const titleCanvas = document.createElement("canvas");
+    const titleTex = new THREE.CanvasTexture(titleCanvas);
+    titleTex.colorSpace = THREE.SRGBColorSpace;
+    titleTex.generateMipmaps = false;
+    titleTex.minFilter = THREE.LinearFilter;
+    const title = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: titleTex, transparent: true, depthTest: false, depthWrite: false, toneMapped: false }));
+    title.renderOrder = 1000;   // (last of all, over everything: the cat, gnomes, bricks, fire and smoke)
+    camera.add(title);
+    scene.add(camera);
+    function drawTitle() {
+      const vw = stage.clientWidth || 1, hb = Math.max(1, headerEl.getBoundingClientRect().bottom);
+      const k = Math.min(window.devicePixelRatio || 1, 2, 4096 / vw);
+      titleCanvas.width = Math.round(vw * k);
+      titleCanvas.height = Math.round(hb * k);
+      const c = titleCanvas.getContext("2d");
+      c.setTransform(k, 0, 0, k, 0, 0);
+      c.clearRect(0, 0, vw, hb);
+      c.textBaseline = "alphabetic";
+      const walker = document.createTreeWalker(headerEl, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const cs = getComputedStyle(node.parentElement);
+        c.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        c.fillStyle = cs.color;
+        const spacing = cs.letterSpacing === "normal" ? 0 : parseFloat(cs.letterSpacing) || 0;
+        const upper = cs.textTransform === "uppercase";
+        for (const m of node.data.matchAll(/\S+/g)) {
+          range.setStart(node, m.index);
+          range.setEnd(node, m.index + m[0].length);
+          const r = range.getClientRects()[0];
+          if (!r) continue;
+          const word = upper ? m[0].toUpperCase() : m[0];
+          const hasSpacing = "letterSpacing" in c;
+          if (hasSpacing) c.letterSpacing = `${spacing}px`;
+          const mt = c.measureText(word);
+          const y = r.top + (mt.fontBoundingBoxAscent ?? mt.actualBoundingBoxAscent);   // (its baseline: the box's top, down by the font's ascent)
+          let wide = mt.width;
+          if (!hasSpacing) { wide = 0; for (const ch of word) wide += c.measureText(ch).width + spacing; }
+          // (the canvas may draw the font a little wider or narrower than the page lays it out (its optical size; a
+          // stand-in font before the real one loads): each word squeezed or stretched to just the width it has there)
+          const sx = wide > 0 ? r.width / wide : 1;
+          c.save();
+          c.translate(r.left, y);
+          c.scale(sx, 1);
+          if (hasSpacing) c.fillText(word, 0, 0);
+          else for (let i = 0, x = 0; i < word.length; i++) { c.fillText(word[i], x, 0); x += c.measureText(word[i]).width + spacing; }
+          c.restore();
+        }
+      }
+      if ("letterSpacing" in c) c.letterSpacing = "0px";
+      titleTex.dispose();   // (its size may have changed)
+      titleTex.needsUpdate = true;
+      placeTitle();
+    }
+    function placeTitle() {   // the plane, exactly over the header's part of the view (how far off doesn't matter: it's drawn over all)
+      const vw = stage.clientWidth || 1, vh = stage.clientHeight || 1, hb = Math.max(1, headerEl.getBoundingClientRect().bottom);
+      const D = camera.position.distanceTo(wallOrigin) + 2;
+      const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const offY = camera.view && camera.view.enabled ? camera.view.offsetY : 0;
+      const top = D * t * (1 - 2 * offY / vh), perPx = (2 * D * t) / vh;
+      title.scale.set(vw * perPx, hb * perPx, 1);
+      title.position.set(0, top - (hb * perPx) / 2, -D);
+    }
+    document.fonts.ready.then(drawTitle).catch(() => {});
+    for (const f of ['800 80px "Fraunces"', '400 16px "Inter"']) document.fonts.load(f).then(drawTitle).catch(() => {});
+
     // ---------- resize ----------
     function resize() {
       const w = stage.clientWidth, h = stage.clientHeight;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
+      // the view's middle shifted down to the middle of the part below the title
+      const hb = headerEl.getBoundingClientRect().bottom, fh = 0;
+      camera.setViewOffset(w, h, 0, -(hb - fh) / 2, w, h);
       camera.updateProjectionMatrix();
       frame();
+      drawTitle();
     }
     new ResizeObserver(resize).observe(stage);
     resize();
@@ -915,7 +1062,7 @@
     world.addContactMaterial(new CANNON.ContactMaterial(matGnome, matBrick, { friction: 0.4, restitution: 0.2 }));
     world.addContactMaterial(new CANNON.ContactMaterial(matGnome, matCat, { friction: 0.4, restitution: 0.3 }));
     let gnomeModel = null, gnomeScale = 1;
-    let crewCalled = false, crewHinted = false, spawnIn = 0, shake = 0;
+    let crewCalled = false, spawnIn = 0, shake = 0;
     const gnomes = [], placing = [], blasts = [];
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
     const wallFront = new THREE.Vector3(0, 0, 1).applyQuaternion(wallQ);   // toward the cat
@@ -976,6 +1123,21 @@
     // (or one that's only slid a little, to nudge back); lowest rows first, near ones first. Nothing ready: he clears the
     // way. A loose brick lying in a place, carried off and set down out of it; one out of his reach (up on what's left
     // of the wall), knocked down; the fallen sign, if it's lying where bricks go, shoved off.
+    const GNOME_R = 0.08;   // (a gnome on his feet, round: kept this far out of the cat)
+    function catBox() {   // the cat, on the ground (or near it), as a box: its middle, its length and width, which way it faces
+      if (!catBody || pivot.position.y - half.y > 0.35) return null;
+      const ax = new THREE.Vector3(1, 0, 0).applyQuaternion(pivot.quaternion);
+      ax.y = 0;
+      if (ax.lengthSq() < 1e-4) ax.set(1, 0, 0);
+      ax.normalize();
+      return { c: pivot.position, ax, az: new THREE.Vector3(-ax.z, 0, ax.x), hx: half.x * 0.9, hz: half.z };
+    }
+    function underCat(p) {   // that spot's under (or right against) the cat: no gnome can get there
+      const b = catBox();
+      if (!b) return false;
+      const dx = p.x - b.c.x, dz = p.z - b.c.z;
+      return Math.abs(dx * b.ax.x + dz * b.ax.z) < b.hx + 0.25 && Math.abs(dx * b.az.x + dz * b.az.z) < b.hz + 0.25;
+    }
     function pickJob(g) {
       let best = null, bestScore = Infinity;
       const at = g.root.position;
@@ -983,7 +1145,7 @@
       for (const b of bricks) {
         if (b.out || b.claim || inPlace(b)) continue;
         const p = b.body.position;
-        if (b.body.velocity.lengthSquared() > 0.09 || p.y < -0.5) continue;
+        if (b.body.velocity.lengthSquared() > 0.09 || p.y < -0.5 || underCat(p)) continue;
         const dist = Math.hypot(p.x - at.x, p.z - at.z);
         const nudge = brickOff(b) < 0.25, reach = p.y <= GNOME_REACH;
         if (nudge) { if (supported(b)) consider(dist + b.row * 0.5, "nudge", b); continue; }
@@ -1025,7 +1187,8 @@
     // ---- where to walk: round the end of the wall when it's in the way
     function pathTo(from, to) {
       const a = toWall(from, new THREE.Vector3()), b = toWall(to, new THREE.Vector3());
-      const half = wallW / 2 + 0.25, clear = WALL.bd / 2 + 0.22;
+      // (each trip round its own way: a little further out or in, so gnomes passing the other way don't all make for one spot)
+      const half = wallW / 2 + 0.15 + Math.random() * 0.25, clear = WALL.bd / 2 + 0.14 + Math.random() * 0.25;
       const sa = a.z >= 0 ? 1 : -1, sb = b.z >= 0 ? 1 : -1;
       if (sa === sb) return [to.clone()];
       const k = a.z / (a.z - b.z), x = a.x + (b.x - a.x) * k;
@@ -1033,10 +1196,15 @@
       const end = Math.abs(a.x - half) + Math.abs(b.x - half) < Math.abs(a.x + half) + Math.abs(b.x + half) ? half : -half;
       return [fromWall(end, 0, sa * clear), fromWall(end, 0, sb * clear), to.clone()];
     }
-    function walkTo(g, dt, target) {   // a step toward it; true once there
+    function walkTo(g, dt, target, tol = 0.04) {   // a step toward it; true once there (within tol)
       const p = g.root.position;
       const dx = target.x - p.x, dz = target.z - p.z, d = Math.hypot(dx, dz);
-      if (d < 0.04) return true;
+      if (d < tol) return true;
+      // not getting any nearer (another gnome on the spot, the cat in the way): near enough is there; far off, he gives
+      // up on that spot after a while and goes on
+      if (g.stallTo !== target) { g.stallTo = target; g.stallBest = d; g.stallT = 0; }
+      if (d < g.stallBest - 0.01) { g.stallBest = d; g.stallT = 0; } else g.stallT += dt;
+      if ((g.stallT > 0.6 && d < 0.35) || g.stallT > 2.5) return true;
       g.yaw += wrap(yawFacing(dx, dz) - g.yaw) * (1 - Math.exp(-10 * dt));
       const step = Math.min(d, GNOME_SPEED * dt);
       p.x += (dx / d) * step;
@@ -1044,8 +1212,8 @@
       g.walking = true;
       return false;
     }
-    function follow(g, dt) {   // along his path; true at its end
-      while (g.path.length && walkTo(g, dt, g.path[0])) g.path.shift();
+    function follow(g, dt) {   // along his path (its corners passed by, not stood on); true at its end
+      while (g.path.length && walkTo(g, dt, g.path[0], g.path.length > 1 ? 0.18 : 0.04)) g.path.shift();
       return g.path.length === 0;
     }
     function turnTo(g, dt, yaw) { g.yaw += wrap(yaw - g.yaw) * (1 - Math.exp(-8 * dt)); return Math.abs(wrap(yaw - g.yaw)) < 0.15; }
@@ -1097,12 +1265,6 @@
       g.yaw = yawFacing(wallOrigin.x - root.position.x, wallOrigin.z - root.position.z);
       scene.add(root);
       gnomes.push(g);
-      if (!crewHinted) {
-        crewHinted = true;
-        document.getElementById("hint").textContent = touchFirst
-          ? "Gnomes! Fling one and he goes off where he lands · Set him down gently and he gets back to work"
-          : "Gnomes! Grab one and toss him: he goes off where he lands · Set him down gently and he gets back to work";
-      }
     }
 
     // ---- his pose: legs and arms swung about the hip and shoulder (the model's parts each hang off one bone)
@@ -1488,7 +1650,8 @@
           const dx = bp.x - p.x, dz = bp.z - p.z, d = Math.hypot(dx, dz);
           if (!g.path.length || g.path[g.path.length - 1].distanceTo(_g1.set(bp.x, 0, bp.z)) > 0.3)
             g.path = pathTo(p, new THREE.Vector3(bp.x - (dx / (d || 1)) * 0.2, 0, bp.z - (dz / (d || 1)) * 0.2));
-          if (d < 0.26 || follow(g, dt)) { g.state = "lift"; g.t = 0; g.liftFrom = new THREE.Vector3(bp.x, bp.y, bp.z); g.liftQ = new THREE.Quaternion().copy(b.body.quaternion); }
+          if (g.t > 25) { letGoOfJob(g); g.state = "work"; break; }   // (can't get to it: something else for now)
+          if (d < 0.26 || (follow(g, dt) && d < 0.45)) { g.state = "lift"; g.t = 0; g.liftFrom = new THREE.Vector3(bp.x, bp.y, bp.z); g.liftQ = new THREE.Quaternion().copy(b.body.quaternion); }
           break;
         }
         case "lift": {   // bend down, take it up into his arms
@@ -1671,10 +1834,30 @@
           const a = gnomes[i], b = gnomes[j];
           if (a.body || b.body || a.state === "held" || b.state === "held") continue;
           const dx = b.root.position.x - a.root.position.x, dz = b.root.position.z - a.root.position.z, d = Math.hypot(dx, dz);
-          if (d > 1e-4 && d < 0.2) {
-            const push = (0.2 - d) / 2;
+          if (d > 1e-4 && d < 0.16) {
+            const push = (0.16 - d) / 2;
             a.root.position.x -= (dx / d) * push; a.root.position.z -= (dz / d) * push;
             b.root.position.x += (dx / d) * push; b.root.position.z += (dz / d) * push;
+          }
+        }
+      // the cat's in their way: on their feet, they're kept out of a box round it (as long and wide as it is, turned as it
+      // is), and step round it toward where they're going
+      const box = catBox();
+      if (box)
+        for (const g of gnomes) {
+          if (g.body || g.state === "held") continue;
+          const p = g.root.position;
+          const dx = p.x - box.c.x, dz = p.z - box.c.z;
+          const u = dx * box.ax.x + dz * box.ax.z, w = dx * box.az.x + dz * box.az.z;
+          const ox = box.hx + GNOME_R - Math.abs(u), oz = box.hz + GNOME_R - Math.abs(w);
+          if (ox <= 0 || oz <= 0) continue;
+          const n = ox < oz ? { x: box.ax.x * (Math.sign(u) || 1), z: box.ax.z * (Math.sign(u) || 1) } : { x: box.az.x * (Math.sign(w) || 1), z: box.az.z * (Math.sign(w) || 1) };
+          const out = Math.min(ox, oz);
+          p.x += n.x * out; p.z += n.z * out;
+          const goal = g.path && g.path[0];
+          if (goal) {   // (along its side, the way round that's toward his goal)
+            const tx = -n.z, tz = n.x, side = Math.sign((goal.x - p.x) * tx + (goal.z - p.z) * tz) || 1;
+            p.x += tx * side * GNOME_SPEED * dt * 0.8; p.z += tz * side * GNOME_SPEED * dt * 0.8;
           }
         }
       // the cat flying into one knocks him over
@@ -1712,16 +1895,6 @@
       }
     }
 
-    // DEBUGHOOK-START
-    if (new URLSearchParams(location.search).has("debug")) window.__dbg = {
-      gnomes, bricks, camera, inPlace,
-      get state() { return state; }, get signExploded() { return signExploded; }, get crew() { return crewCalled; },
-      smash: () => tossAtWall(),
-      screen: (x, y, z) => { const v = new THREE.Vector3(x, y, z).project(camera); const r = canvas.getBoundingClientRect(); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; },
-      status: () => JSON.stringify({ inPlace: bricks.filter((b) => inPlace(b)).length, states: gnomes.map((g) => g.state + (g.job ? ":" + g.job : "")), jobs: gnomes.length ? !!pickJob(gnomes[0]) : null }),
-      planeOff: (i) => { const g = gnomes[i]; if (!g || !g.body) return null; const v = g.body.velocity; return { across: +(v.x * throwNormal.x + v.z * throwNormal.z).toFixed(3), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2) }; },
-    };
-    // DEBUGHOOK-END
     // ---------- loop ----------
     const clock = new THREE.Clock();
     let damageTimer = 0;
@@ -1765,6 +1938,7 @@
 
       updateEffects(dt);
       updateBlasts(dt);
+      updatePet(dt, t);
       // a blast shakes the view a moment
       const shakeBy = reduceMotion ? 0 : shake * 0.05;
       shake *= Math.exp(-3.5 * dt);
