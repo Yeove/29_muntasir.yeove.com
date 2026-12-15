@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Yahya Muntasir Al Hussain</title>
+  <meta name="description" content="The official home of Yahya Al Muntasir Hussain, and his squishy cat.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-1: #fff4e6;
+      --bg-2: #ffd9c2;
+      --ink: #2b1d16;
+      --ink-soft: #6b5446;
+      --accent: #e8664a;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: "Inter", system-ui, sans-serif;
+      color: var(--ink);
+      background: radial-gradient(ellipse at 50% 35%, var(--bg-1) 0%, var(--bg-2) 100%);
+      overflow: hidden;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      min-height: 100vh;
+      min-height: 100dvh;
+    }
+    header {
+      text-align: center;
+      padding: clamp(1.5rem, 5vh, 3.5rem) 1.25rem 0;
+      position: relative;
+      z-index: 2;
+      pointer-events: none;
+    }
+    .eyebrow {
+      font-size: 0.8rem;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--ink-soft);
+      margin-bottom: 0.75rem;
+    }
+    h1 {
+      font-family: "Fraunces", Georgia, serif;
+      font-weight: 800;
+      font-size: clamp(2.2rem, 7vw, 5.5rem);
+      line-height: 0.95;
+      letter-spacing: -0.02em;
+    }
+    h1 .last { color: var(--accent); }
+    .tagline {
+      margin-top: 1rem;
+      font-size: clamp(1rem, 2vw, 1.15rem);
+      color: var(--ink-soft);
+    }
+
+    #stage {
+      position: relative;
+      min-height: 0;
+    }
+    #stage canvas {
+      position: absolute;
+      inset: 0;
+      width: 100% !important;
+      height: 100% !important;
+      cursor: grab;
+      touch-action: none;
+    }
+    #stage canvas:active { cursor: grabbing; }
+    #loading {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      color: var(--ink-soft);
+      font-size: 0.95rem;
+      transition: opacity 0.4s;
+    }
+    #loading.hidden { opacity: 0; pointer-events: none; }
+
+    footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+      padding: 1rem 1.5rem 1.4rem;
+      font-size: 0.85rem;
+      color: var(--ink-soft);
+      position: relative;
+      z-index: 2;
+    }
+    .squish-count {
+      font-variant-numeric: tabular-nums;
+    }
+    .squish-count strong {
+      font-family: "Fraunces", Georgia, serif;
+      font-size: 1.25rem;
+      color: var(--accent);
+      margin-right: 0.25rem;
+    }
+    .hint { opacity: 0.85; }
+    @media (max-width: 520px) {
+      footer { flex-direction: column; text-align: center; gap: 0.35rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <p class="eyebrow">Welcome to the home of</p>
+    <h1>Yahya Al Muntasir <span class="last">Hussain</span></h1>
+    <p class="tagline">A very important website, for a very good friend.</p>
+  </header>
+
+  <main id="stage" aria-label="A rotating 3D cat">
+    <div id="loading">Fetching the cat…</div>
+  </main>
+
+  <footer>
+    <span class="hint">Drag to spin it · Tap the cat to squish it</span>
+    <span class="squish-count"><strong id="count">0</strong>squishes</span>
+  </footer>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    const stage = document.getElementById("stage");
+    const loadingEl = document.getElementById("loading");
+    const countEl = document.getElementById("count");
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    // Renderer
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    stage.appendChild(renderer.domElement);
+
+    // Scene + camera
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
+    camera.position.set(0, 0.35, 2.2);
+
+    // Lights
+    scene.add(new THREE.HemisphereLight(0xfff6ee, 0xd8a48a, 1.6));
+    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    key.position.set(1.5, 2.5, 2);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.near = 0.1;
+    key.shadow.camera.far = 10;
+    key.shadow.radius = 6;
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0xffc7a8, 1.2);
+    rim.position.set(-2, 1, -2);
+    scene.add(rim);
+
+    // Soft ground shadow
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(1.5, 64),
+      new THREE.ShadowMaterial({ opacity: 0.18 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Controls: drag to orbit, auto-rotate when idle
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.enablePan = false;
+    controls.enableZoom = false;
+    controls.autoRotate = !reduceMotion;
+    controls.autoRotateSpeed = 2.4;
+    controls.minPolarAngle = Math.PI * 0.2;
+    controls.maxPolarAngle = Math.PI * 0.52;
+
+    // The cat
+    const turntable = new THREE.Group(); // holds the squish scale
+    scene.add(turntable);
+    let cat = null;
+
+    new GLTFLoader().load(
+      "ImportantFiles/cat_squishy.glb",
+      (gltf) => {
+        cat = gltf.scene;
+        cat.traverse((o) => {
+          if (o.isMesh) {
+            o.castShadow = true;
+            o.frustumCulled = false; // skinned meshes can be culled wrongly
+          }
+        });
+
+        // Normalise: centre on X/Z, sit on the ground, fit to ~1 unit wide
+        const box = new THREE.Box3().setFromObject(cat);
+        const size = box.getSize(new THREE.Vector3());
+        const centre = box.getCenter(new THREE.Vector3());
+        const scale = 1 / Math.max(size.x, size.y, size.z);
+        cat.scale.setScalar(scale);
+        cat.position.set(-centre.x * scale, -box.min.y * scale, -centre.z * scale);
+
+        turntable.add(cat);
+        const h = size.y * scale;
+        controls.target.set(0, h * 0.45, 0);
+        camera.position.set(0, h * 0.9, 2.1);
+        controls.update();
+
+        loadingEl.classList.add("hidden");
+      },
+      undefined,
+      (err) => {
+        console.error(err);
+        loadingEl.textContent = "The cat could not be loaded. Open this page through a web server, not as a file.";
+      }
+    );
+
+    // Squish on click (spring physics on the scale)
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let squish = 0, squishVel = 0, squishes = 0;
+    let downAt = null;
+
+    renderer.domElement.addEventListener("pointerdown", (e) => { downAt = { x: e.clientX, y: e.clientY }; });
+    renderer.domElement.addEventListener("pointerup", (e) => {
+      if (!downAt || !cat) return;
+      const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
+      downAt = null;
+      if (moved > 6) return; // that was a drag, not a tap
+      const r = renderer.domElement.getBoundingClientRect();
+      pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      raycaster.setFromCamera(pointer, camera);
+      if (raycaster.intersectObject(cat, true).length) {
+        squishVel -= 9;
+        squishes++;
+        countEl.textContent = squishes;
+      }
+    });
+
+    // Resize
+    function resize() {
+      const w = stage.clientWidth, h = stage.clientHeight;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    new ResizeObserver(resize).observe(stage);
+    resize();
+
+    // Loop
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+
+      // damped spring back to 0
+      squishVel += (-180 * squish - 12 * squishVel) * dt;
+      squish += squishVel * dt;
+      const idle = reduceMotion ? 0 : Math.sin(t * 2.2) * 0.02; // gentle breathing
+      const sy = 1 + squish + idle;
+      const sxz = 1 / Math.sqrt(Math.max(sy, 0.2)); // keep volume roughly constant
+      turntable.scale.set(sxz, sy, sxz);
+
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
