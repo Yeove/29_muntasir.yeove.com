@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Yahya Muntasir Al Hussain</title>
-  <meta name="description" content="The official home of Yahya Al Muntasir Hussain, and his squishy cat.">
+  <meta name="description" content="The official home of Yahya Muntasir Al Hussain, and his squishy cat.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Inter:wght@400;500&family=Montserrat:wght@800&display=swap" rel="stylesheet">
   <style>
     :root {
       --bg-1: #fff4e6;
@@ -65,10 +65,8 @@
       inset: 0;
       width: 100% !important;
       height: 100% !important;
-      cursor: grab;
       touch-action: none;
     }
-    #stage canvas:active { cursor: grabbing; }
     #loading {
       position: absolute;
       inset: 0;
@@ -78,7 +76,7 @@
       font-size: 0.95rem;
       transition: opacity 0.4s;
     }
-    #loading.hidden { opacity: 0; pointer-events: none; }
+    #loading.hidden { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.4s, visibility 0s 0.4s; }
 
     footer {
       display: flex;
@@ -91,15 +89,6 @@
       position: relative;
       z-index: 2;
     }
-    .squish-count {
-      font-variant-numeric: tabular-nums;
-    }
-    .squish-count strong {
-      font-family: "Fraunces", Georgia, serif;
-      font-size: 1.25rem;
-      color: var(--accent);
-      margin-right: 0.25rem;
-    }
     .hint { opacity: 0.85; }
     @media (max-width: 520px) {
       footer { flex-direction: column; text-align: center; gap: 0.35rem; }
@@ -109,38 +98,41 @@
 <body>
   <header>
     <p class="eyebrow">Welcome to the home of</p>
-    <h1>Yahya Al Muntasir <span class="last">Hussain</span></h1>
-    <p class="tagline">A very important website, for a very good friend.</p>
+    <h1>Yahya Muntasir <span class="last">Al Hussain</span></h1>
+    <p class="tagline">A very important website.</p>
   </header>
 
-  <main id="stage" aria-label="A rotating 3D cat">
+  <main id="stage" aria-label="A 3D cat you can pick up, squish and throw at a brick wall">
     <div id="loading">Fetching the cat…</div>
   </main>
 
   <footer>
-    <span class="hint">Drag to spin it · Tap the cat to squish it</span>
-    <span class="squish-count"><strong id="count">0</strong>squishes</span>
+    <span class="hint" id="hint">Drag the cat right and let go to toss it at the wall · Right-click for an auto-toss · Click to squish</span>
   </footer>
 
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "cannon-es": "https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
       }
     }
   </script>
   <script type="module">
     import * as THREE from "three";
+    import * as CANNON from "cannon-es";
     import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
     const stage = document.getElementById("stage");
     const loadingEl = document.getElementById("loading");
-    const countEl = document.getElementById("count");
+    const touchFirst = window.matchMedia("(pointer: coarse)").matches;
+    if (touchFirst) document.getElementById("hint").textContent = "Drag the cat toward the wall and let go to toss it · Tap to squish";
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const UP = new THREE.Vector3(0, 1, 0);
 
-    // Renderer
+    // ---------- renderer, scene, camera ----------
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -149,48 +141,254 @@
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     stage.appendChild(renderer.domElement);
 
-    // Scene + camera
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
-    camera.position.set(0, 0.35, 2.2);
 
-    // Lights
     scene.add(new THREE.HemisphereLight(0xfff6ee, 0xd8a48a, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 2.2);
-    key.position.set(1.5, 2.5, 2);
+    key.target.position.set(1.4, 0, -2.8);           // middle of the play area
+    key.position.copy(key.target.position).add(new THREE.Vector3(1.5, 2.5, 2).multiplyScalar(2));
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
-    key.shadow.camera.near = 0.1;
-    key.shadow.camera.far = 10;
-    key.shadow.radius = 6;
-    scene.add(key);
+    key.shadow.mapSize.set(2048, 2048);
+    Object.assign(key.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 0.1, far: 30 });
+    scene.add(key, key.target);
     const rim = new THREE.DirectionalLight(0xffc7a8, 1.2);
     rim.position.set(-2, 1, -2);
     scene.add(rim);
 
-    // Soft ground shadow
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(1.5, 64),
-      new THREE.ShadowMaterial({ opacity: 0.18 })
-    );
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ opacity: 0.18 }));
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
 
-    // Controls: drag to orbit, auto-rotate when idle
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.enablePan = false;
-    controls.enableZoom = false;
-    controls.autoRotate = !reduceMotion;
-    controls.autoRotateSpeed = 2.4;
-    controls.minPolarAngle = Math.PI * 0.2;
-    controls.maxPolarAngle = Math.PI * 0.52;
+    // ---------- physics world ----------
+    const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -12, 0) });
+    world.allowSleep = true;
+    world.broadphase = new CANNON.SAPBroadphase(world);
+    world.solver.iterations = 20;
+    const matGround = new CANNON.Material("ground");
+    const matBrick = new CANNON.Material("brick");
+    const matCat = new CANNON.Material("cat");
+    world.addContactMaterial(new CANNON.ContactMaterial(matCat, matGround, { friction: 0.5, restitution: 0.35 }));
+    world.addContactMaterial(new CANNON.ContactMaterial(matCat, matBrick, { friction: 0.4, restitution: 0.2 }));
+    world.addContactMaterial(new CANNON.ContactMaterial(matBrick, matBrick, { friction: 0.6, restitution: 0.02 }));
+    world.addContactMaterial(new CANNON.ContactMaterial(matBrick, matGround, { friction: 0.7, restitution: 0.05 }));
+    const groundBody = new CANNON.Body({ type: CANNON.Body.STATIC, shape: new CANNON.Plane(), material: matGround });
+    groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+    world.addBody(groundBody);
 
-    // The cat
-    const turntable = new THREE.Group(); // holds the squish scale
-    scene.add(turntable);
-    let cat = null;
+    // ---------- the brick wall, off in the distance on the right ----------
+    const WALL = { x: 1.75, z: -2.4, cols: 6, rows: 9, bw: 0.3125, bh: 0.15625, bd: 0.2 };   // 25% up from 0.25 × 0.125 × 0.16
+    const wallYaw = Math.atan2(-WALL.x, -WALL.z);   // face the cat
+    const wallQ = new THREE.Quaternion().setFromAxisAngle(UP, wallYaw);
+    const wallOrigin = new THREE.Vector3(WALL.x, 0, WALL.z);
+    const wallW = WALL.cols * WALL.bw, wallH = WALL.rows * WALL.bh;
+    const wallAim = new THREE.Vector3(WALL.x, wallH * 0.5, WALL.z);
+    const brickColors = ["#b5523b", "#a8462f", "#c0603f", "#9e4a35", "#b8583f", "#ad4f38"]
+      .map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.92 }));
+    const geoCache = {};
+    // full size, so neighbours' flat sides touch behind the bevels: bevelled joints, no see-through gaps
+    const brickGeo = (w) => geoCache[w] ||= new RoundedBoxGeometry(w - 0.001, WALL.bh - 0.001, WALL.bd, 3, 0.017);
+    const bricks = [];
+
+    for (let r = 0; r < WALL.rows; r++) {
+      const widths = r % 2 === 0
+        ? Array(WALL.cols).fill(WALL.bw)
+        : [WALL.bw / 2, ...Array(WALL.cols - 1).fill(WALL.bw), WALL.bw / 2];
+      let x = -wallW / 2;
+      for (const w of widths) {
+        const local = new THREE.Vector3(x + w / 2, r * WALL.bh + WALL.bh / 2 + 0.0005, 0);
+        const home = local.applyQuaternion(wallQ).add(wallOrigin);
+        const mesh = new THREE.Mesh(brickGeo(w), brickColors[(Math.random() * brickColors.length) | 0]);
+        mesh.castShadow = mesh.receiveShadow = true;
+        scene.add(mesh);
+        const body = new CANNON.Body({
+          mass: 0.4 * (w / WALL.bw),
+          material: matBrick,
+          shape: new CANNON.Box(new CANNON.Vec3(w / 2, WALL.bh / 2, WALL.bd / 2)),
+          linearDamping: 0.05,
+          angularDamping: 0.1,
+          allowSleep: true,
+          sleepSpeedLimit: 0.15,
+          sleepTimeLimit: 0.4,
+        });
+        world.addBody(body);
+        bricks.push({ mesh, body, home });
+        x += w;
+      }
+    }
+
+    function resetWall() {
+      for (const b of bricks) {
+        b.body.position.set(b.home.x, b.home.y, b.home.z);
+        b.body.quaternion.set(wallQ.x, wallQ.y, wallQ.z, wallQ.w);
+        b.body.velocity.setZero();
+        b.body.angularVelocity.setZero();
+        b.body.sleep();
+      }
+    }
+    resetWall();
+
+    function countSmashed() {
+      let n = 0;
+      for (const b of bricks) {
+        const p = b.body.position;
+        if (Math.hypot(p.x - b.home.x, p.y - b.home.y, p.z - b.home.z) > 0.08) n++;
+      }
+      return n;
+    }
+
+    // ---------- the big red "GAME HERE" arrow, pointing down at the wall ----------
+    const ARROW = { L: 1.15, headLen: 0.38, headH: 0.3, shaftH: 0.13, depth: 0.06, tilt: 0.4 };
+    function arrowShape(m) {
+      const { L, headLen, headH, shaftH } = ARROW;
+      const s = new THREE.Shape();
+      s.moveTo(-1.8 * m, 0);                         // tip, at the origin, pointing -x
+      s.lineTo(headLen + 0.4 * m, headH + 1.2 * m);
+      s.lineTo(headLen + 0.4 * m, shaftH + m);
+      s.lineTo(L + m, shaftH + m);
+      s.lineTo(L + m, -shaftH - m);
+      s.lineTo(headLen + 0.4 * m, -shaftH - m);
+      s.lineTo(headLen + 0.4 * m, -headH - 1.2 * m);
+      s.closePath();
+      return s;
+    }
+    const extrude = (shape, depth) =>
+      new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.01, bevelSegments: 2 });
+
+    const sign = new THREE.Group();          // faces the camera
+    const arrow = new THREE.Group();         // tilted to point down-left; bobs toward the wall
+    sign.add(arrow);
+    scene.add(sign);
+
+    const arrowRed = new THREE.Mesh(
+      extrude(arrowShape(0), ARROW.depth),
+      new THREE.MeshStandardMaterial({ color: "#ff2a12", roughness: 0.45, emissive: "#ff2a12", emissiveIntensity: 0.25 })
+    );
+    const arrowRim = new THREE.Mesh(                 // white sticker border
+      extrude(arrowShape(0.035), ARROW.depth * 0.6),
+      new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.6 })
+    );
+    arrowRim.position.z = -0.02;
+    arrowRed.castShadow = arrowRim.castShadow = true;
+    arrow.add(arrowRim, arrowRed);
+
+    // "GAME HERE" along the shaft
+    const textCanvas = document.createElement("canvas");
+    textCanvas.width = 1024; textCanvas.height = 340;
+    const textTex = new THREE.CanvasTexture(textCanvas);
+    textTex.colorSpace = THREE.SRGBColorSpace;
+    textTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const textW = ARROW.L - ARROW.headLen - 0.06, textH = textW * textCanvas.height / textCanvas.width;
+    const arrowText = new THREE.Mesh(
+      new THREE.PlaneGeometry(textW, textH),
+      new THREE.MeshBasicMaterial({ map: textTex, transparent: true, toneMapped: false })
+    );
+    arrowText.position.set(ARROW.headLen + 0.01 + textW / 2, 0, ARROW.depth + 0.012);
+    arrow.add(arrowText);
+    function drawArrowText() {
+      const c = textCanvas.getContext("2d");
+      const W = textCanvas.width, H = textCanvas.height;
+      c.clearRect(0, 0, W, H);
+      c.fillStyle = "#ffffff";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      let size = 220;
+      c.font = `800 ${size}px "Montserrat", "Arial Black", sans-serif`;
+      size *= Math.min(1, (W * 0.94) / c.measureText("GAME HERE").width);
+      c.font = `800 ${size}px "Montserrat", "Arial Black", sans-serif`;
+      c.fillText("GAME HERE", W / 2, H / 2 + size * 0.04);
+      textTex.needsUpdate = true;
+    }
+    drawArrowText();
+    document.fonts.load('800 200px "Montserrat"').then(drawArrowText).catch(() => {});
+
+    // tip just off the wall's right edge, tail up and to the right
+    const arrowTip = new THREE.Vector3(wallW / 2 + 0.1, wallH * 0.45, 0.12).applyQuaternion(wallQ).add(wallOrigin);
+    sign.position.copy(arrowTip);
+    sign.rotation.y = Math.atan2(-arrowTip.x, 2.1 - arrowTip.z);   // face the camera
+    arrow.rotation.z = ARROW.tilt;
+    sign.updateMatrixWorld(true);
+
+    // While the wall stands, the arrow is held in place by a static collider.
+    // Once bricks are knocked out (or the arrow itself is hit) it becomes a real body and falls.
+    const arrowMid = arrow.localToWorld(new THREE.Vector3(ARROW.L / 2, 0, ARROW.depth / 2));
+    const arrowWorldQ = arrow.getWorldQuaternion(new THREE.Quaternion());
+    const signBody = new CANNON.Body({ type: CANNON.Body.STATIC, material: matBrick });
+    signBody.addShape(new CANNON.Box(new CANNON.Vec3(ARROW.L / 2, ARROW.headH * 0.7, 0.05)));
+    signBody.position.set(arrowMid.x, arrowMid.y, arrowMid.z);
+    signBody.quaternion.set(arrowWorldQ.x, arrowWorldQ.y, arrowWorldQ.z, arrowWorldQ.w);
+    world.addBody(signBody);
+    let signShouldFall = false, signFallen = false, signDyn = null;
+    signBody.addEventListener("collide", () => { signShouldFall = true; });   // handled after the step
+    const arrowCOM = new THREE.Vector3(ARROW.L / 2, 0, ARROW.depth / 2);       // arrow-local centre
+
+    function dropSign() {
+      if (signFallen) return;
+      signFallen = true;
+      arrow.position.set(0, 0, 0);
+      sign.updateMatrixWorld(true);
+      scene.attach(arrow);                         // keep its world pose, leave the camera-facing group
+      world.removeBody(signBody);
+      const halfZ = ARROW.depth / 2 + 0.01;
+      signDyn = new CANNON.Body({ mass: 0.8, material: matBrick, linearDamping: 0.05, angularDamping: 0.1 });
+      signDyn.addShape(   // shaft
+        new CANNON.Box(new CANNON.Vec3((ARROW.L - ARROW.headLen) / 2, ARROW.shaftH, halfZ)),
+        new CANNON.Vec3(ARROW.headLen + (ARROW.L - ARROW.headLen) / 2 - arrowCOM.x, 0, 0));
+      signDyn.addShape(   // head
+        new CANNON.Box(new CANNON.Vec3(ARROW.headLen / 2, ARROW.headH * 0.75, halfZ)),
+        new CANNON.Vec3(ARROW.headLen / 2 - arrowCOM.x, 0, 0));
+      const c = arrow.localToWorld(arrowCOM.clone());
+      signDyn.position.set(c.x, c.y, c.z);
+      signDyn.quaternion.set(arrow.quaternion.x, arrow.quaternion.y, arrow.quaternion.z, arrow.quaternion.w);
+      // a little wobble as it lets go
+      signDyn.angularVelocity.set((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2);
+      world.addBody(signDyn);
+    }
+    const arrowPoints = [
+      [0, 0], [ARROW.headLen, ARROW.headH], [ARROW.headLen, -ARROW.headH], [ARROW.L, ARROW.shaftH], [ARROW.L, -ARROW.shaftH],
+    ].map(([x, y]) => arrow.localToWorld(new THREE.Vector3(x, y, 0)));
+
+    // ---------- the cat ----------
+    // pivot: the cat's centre and orientation; squashGroup: squish scale, anchored at the feet
+    const pivot = new THREE.Group();
+    const squashGroup = new THREE.Group();
+    pivot.add(squashGroup);
+    scene.add(pivot);
+    let cat = null, catBody = null;
+    const half = new THREE.Vector3(0.5, 0.41, 0.18);
+    const corners = [];
+    const home = new THREE.Vector3(0, 0.41, 0);
+    let wallR = 0.25;
+
+    // ---------- framing: fit the cat, wall and sign on any screen shape ----------
+    const camOffset = new THREE.Vector3(0, 0.38, 2.1);   // the original desktop framing
+    function frame() {
+      const pts = [
+        new THREE.Vector3(-0.5, 0, 0), new THREE.Vector3(-0.5, half.y * 2, 0), new THREE.Vector3(0, half.y * 2, 0.5),
+        ...[-1, 1].flatMap((s) => [0, wallH].map((y) =>
+          new THREE.Vector3(s * wallW / 2, y, 0).applyQuaternion(wallQ).add(wallOrigin))),
+        ...arrowPoints,
+      ];
+      const tgt = new THREE.Vector3(), v = new THREE.Vector3();
+      let best = { s: 1.2, k: 5 };
+      for (let s = 0; s <= 1.6; s += 0.1) {
+        for (let k = 1; k <= best.k; k += 0.04) {
+          tgt.set(s, half.y * 0.9, 0);
+          camera.position.copy(tgt).addScaledVector(camOffset, k);
+          camera.lookAt(tgt);
+          camera.updateMatrixWorld();
+          if (pts.every((p) => { v.copy(p).project(camera); return Math.abs(v.x) < 0.95 && Math.abs(v.y) < 0.95; })) {
+            if (k < best.k - 0.02) best = { s, k };
+            break;
+          }
+        }
+      }
+      tgt.set(best.s, half.y * 0.9, 0);
+      camera.position.copy(tgt).addScaledVector(camOffset, best.k);
+      camera.lookAt(tgt);
+      camera.updateMatrixWorld();
+    }
 
     new GLTFLoader().load(
       "ImportantFiles/cat_squishy.glb",
@@ -202,21 +400,40 @@
             o.frustumCulled = false; // skinned meshes can be culled wrongly
           }
         });
-
-        // Normalise: centre on X/Z, sit on the ground, fit to ~1 unit wide
         const box = new THREE.Box3().setFromObject(cat);
         const size = box.getSize(new THREE.Vector3());
         const centre = box.getCenter(new THREE.Vector3());
         const scale = 1 / Math.max(size.x, size.y, size.z);
         cat.scale.setScalar(scale);
+        half.copy(size).multiplyScalar(scale / 2);
         cat.position.set(-centre.x * scale, -box.min.y * scale, -centre.z * scale);
+        squashGroup.position.y = -half.y;
+        squashGroup.add(cat);
 
-        turntable.add(cat);
-        const h = size.y * scale;
-        controls.target.set(0, h * 0.45, 0);
-        camera.position.set(0, h * 0.9, 2.1);
-        controls.update();
+        for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1])
+          corners.push(new THREE.Vector3(x * half.x, y * half.y, z * half.z));
+        wallR = Math.min(half.x, half.y) * 0.6;
+        home.set(0, half.y, 0);
+        pivot.position.copy(home);
 
+        catBody = new CANNON.Body({
+          mass: 2.5,
+          type: CANNON.Body.KINEMATIC,
+          material: matCat,
+          shape: new CANNON.Box(new CANNON.Vec3(half.x * 0.85, half.y, half.z * 0.95)),
+          linearDamping: 0.05,
+          angularDamping: 0.15,
+          allowSleep: false,
+        });
+        catBody.position.set(home.x, home.y, home.z);
+        catBody.addEventListener("collide", (e) => {
+          if (state !== "flying") return;
+          const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
+          if (v > 1.5) squishVel -= Math.min(v * 1.1, 9);
+        });
+        world.addBody(catBody);
+
+        frame();
         loadingEl.classList.add("hidden");
       },
       undefined,
@@ -226,53 +443,340 @@
       }
     );
 
-    // Squish on click (spring physics on the scale)
+    // ---------- helpers ----------
+    const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
+    function lowestOffset(q) {
+      let min = Infinity;
+      for (const c of corners) min = Math.min(min, _v.copy(c).applyQuaternion(q).y);
+      return min;
+    }
+    function uprightYaw(q, out) {
+      const ax = _v2.set(1, 0, 0).applyQuaternion(q);
+      let yaw;
+      if (Math.hypot(ax.x, ax.z) > 0.2) yaw = Math.atan2(-ax.z, ax.x);
+      else { const az = _v2.set(0, 0, 1).applyQuaternion(q); yaw = Math.atan2(az.x, az.z); }
+      return out.setFromAxisAngle(UP, yaw);
+    }
+    function makeDynamic(vel, angVel) {
+      catBody.type = CANNON.Body.DYNAMIC;
+      catBody.position.set(pivot.position.x, pivot.position.y, pivot.position.z);
+      catBody.quaternion.set(pivot.quaternion.x, pivot.quaternion.y, pivot.quaternion.z, pivot.quaternion.w);
+      catBody.velocity.set(vel.x, vel.y, vel.z);
+      catBody.angularVelocity.set(angVel.x, angVel.y, angVel.z);
+      catBody.updateMassProperties();
+      catBody.wakeUp();
+      state = "flying";
+      flyT = 0;
+      restTimer = 0;
+    }
+    function makeKinematic() {
+      catBody.type = CANNON.Body.KINEMATIC;
+      catBody.velocity.setZero();
+      catBody.angularVelocity.setZero();
+    }
+
+    // ---------- state ----------
+    // idle → held → flying → settling → returning (or dropping back in from the sky) → idle
+    let state = "idle";
+    const heldVel = new THREE.Vector3();
+    const prevPos = new THREE.Vector3();
+    const holdTarget = new THREE.Vector3();
+    const grabOffset = new THREE.Vector3();
+    const dragPlane = new THREE.Plane();
+    const throwDir = new THREE.Vector3(wallOrigin.x, 0, wallOrigin.z).normalize();   // home → wall centre
+    const throwNormal = new THREE.Vector3().crossVectors(UP, throwDir).normalize();
+    const throwDist = Math.hypot(wallOrigin.x, wallOrigin.z);
+    const faceWallQ = new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(-throwDir.z, throwDir.x));
+    // keep a held cat on the throw plane, between just behind home and just short of the wall
+    function clampToThrowPlane(p) {
+      const along = THREE.MathUtils.clamp(p.x * throwDir.x + p.z * throwDir.z, -0.9, throwDist - 0.55);
+      const y = THREE.MathUtils.clamp(p.y, -lowestOffset(pivot.quaternion), 2.2);
+      return p.set(throwDir.x * along, y, throwDir.z * along);
+    }
+    const retFrom = new THREE.Vector3();
+    let samples = [], down = null, activePointer = null, stateBeforeGrab = "idle";
+    let restTimer = 0, settleT = 0, retT = 0, retDur = 1, flyT = 0, holdStretch = 0;
+    let squish = 0, squishVel = 0;
+    const MAX_FLICK = 11;
+
+    const canvas = renderer.domElement;
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    let squish = 0, squishVel = 0, squishes = 0;
-    let downAt = null;
-
-    renderer.domElement.addEventListener("pointerdown", (e) => { downAt = { x: e.clientX, y: e.clientY }; });
-    renderer.domElement.addEventListener("pointerup", (e) => {
-      if (!downAt || !cat) return;
-      const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
-      downAt = null;
-      if (moved > 6) return; // that was a drag, not a tap
-      const r = renderer.domElement.getBoundingClientRect();
+    function aim(e) {
+      const r = canvas.getBoundingClientRect();
       pointer.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       raycaster.setFromCamera(pointer, camera);
-      if (raycaster.intersectObject(cat, true).length) {
-        squishVel -= 9;
-        squishes++;
-        countEl.textContent = squishes;
+    }
+    function hitCat(e) {
+      if (!cat) return null;
+      aim(e);
+      return raycaster.intersectObject(cat, true)[0] || null;
+    }
+
+    // Lob velocity that lands the cat on the wall. side: aim error in radians; power: 1 = dead on
+    function lobAtWall(from, side, power) {
+      const target = wallAim.clone().sub(from);
+      target.y = 0;
+      target.applyAxisAngle(UP, side);
+      const D = target.length();
+      const h = wallAim.y - from.y;
+      const theta = THREE.MathUtils.degToRad(24);
+      const g = -world.gravity.y;
+      const denom = 2 * Math.cos(theta) ** 2 * (D * Math.tan(theta) - h);
+      const v0 = (denom > 0 ? Math.sqrt((g * D * D) / denom) : 8) * Math.sqrt(power);
+      return target.normalize().multiplyScalar(v0 * Math.cos(theta)).addScaledVector(UP, v0 * Math.sin(theta));
+    }
+    function launch(vel, spin) {
+      const ang = new THREE.Vector3(vel.z, 0, -vel.x).multiplyScalar(1.4);
+      ang.y += (Math.random() - 0.5) * vel.length() * spin;
+      makeDynamic(vel, ang);
+    }
+    function endHold() {
+      if (activePointer !== null) { try { canvas.releasePointerCapture(activePointer); } catch {} }
+      activePointer = null;
+      canvas.style.cursor = "default";
+    }
+
+    // Right-click: toss the cat at the wall (while holding it, or straight off the ground)
+    function tossAtWall() {
+      if (state === "held") endHold();
+      else if (state === "flying") pivot.position.set(catBody.position.x, catBody.position.y, catBody.position.z);
+      const vel = lobAtWall(pivot.position, (Math.random() - 0.5) * 0.2, 0.9 + Math.random() * 0.22);
+      launch(vel, 1.2);
+    }
+    stage.addEventListener("contextmenu", (e) => e.preventDefault());
+    // mousedown (not pointerdown) so a right-click while the left button is held still registers
+    stage.addEventListener("mousedown", (e) => {
+      if (e.button !== 2 || !catBody) return;
+      e.preventDefault();
+      if (state === "held" || hitCat(e)) tossAtWall();
+    });
+
+    // Left button (or a finger) on the cat: pick it up
+    stage.addEventListener("pointerdown", (e) => {
+      if (state === "held" || e.button !== 0 || !catBody) return;
+      const hit = hitCat(e);
+      if (!hit) return;
+      e.preventDefault();
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
+      activePointer = e.pointerId;
+      stateBeforeGrab = state;
+      state = "held";
+      makeKinematic();
+      // drag on the throw plane: dragging right carries the cat toward the wall
+      dragPlane.setFromNormalAndCoplanarPoint(throwNormal, wallOrigin);
+      const onPlane = dragPlane.projectPoint(pivot.position, new THREE.Vector3());
+      if (raycaster.ray.intersectPlane(dragPlane, _v)) grabOffset.copy(_v).sub(onPlane);
+      else grabOffset.set(0, 0, 0);
+      holdTarget.copy(onPlane);
+      clampToThrowPlane(holdTarget);
+      prevPos.copy(pivot.position);
+      heldVel.set(0, 0, 0);
+      samples = [{ t: performance.now(), p: holdTarget.clone() }];
+      down = { x: e.clientX, y: e.clientY, t: performance.now(), type: e.pointerType };
+      canvas.style.cursor = "grabbing";
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (state === "held" && e.pointerId === activePointer) {
+        aim(e);
+        if (raycaster.ray.intersectPlane(dragPlane, _v)) {
+          holdTarget.copy(_v).sub(grabOffset);
+          clampToThrowPlane(holdTarget);
+          const now = performance.now();
+          samples.push({ t: now, p: holdTarget.clone() });
+          while (samples.length > 2 && now - samples[0].t > 90) samples.shift();
+        }
+      } else if (e.pointerType === "mouse" && state !== "held" && e.buttons === 0) {
+        canvas.style.cursor = hitCat(e) ? "grab" : "default";
       }
     });
 
-    // Resize
+    // Letting go: a quick click squishes; otherwise the cat flies off with its swing, along the throw plane
+    function release(e) {
+      if (state !== "held" || e.pointerId !== activePointer) return;
+      endHold();
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      const quick = performance.now() - down.t < 300;
+
+      if (e.type === "pointerup" && moved < 6 && quick) {
+        squishVel -= 9;
+        if (stateBeforeGrab === "idle") { state = "idle"; return; }
+        makeDynamic(_v.set(0, 0, 0), _v2.set(0, 0, 0));
+        return;
+      }
+
+      // Swing velocity from the last ~90 ms of pointer movement (lies in the drag plane)
+      const vel = new THREE.Vector3();
+      const a = samples[0], b = samples[samples.length - 1];
+      const dt = (b.t - a.t) / 1000;
+      if (e.type === "pointerup" && dt > 0.008 && performance.now() - b.t < 120)
+        vel.copy(b.p).sub(a.p).divideScalar(dt);
+      if (vel.length() > MAX_FLICK) vel.setLength(MAX_FLICK);
+      const speed = vel.length();
+
+      const forward = vel.dot(throwDir);
+      if (forward > 0) vel.y += forward * 0.35;
+      if (speed > 1.2) { launch(vel, 1.5); return; }
+      makeDynamic(vel, _v2.set(0, 0, 0));
+    }
+    canvas.addEventListener("pointerup", release);
+    canvas.addEventListener("pointercancel", release);
+
+    // ---------- resize ----------
     function resize() {
       const w = stage.clientWidth, h = stage.clientHeight;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      frame();
     }
     new ResizeObserver(resize).observe(stage);
     resize();
 
-    // Loop
+    // ---------- per-frame cat logic ----------
+    const targetQ = new THREE.Quaternion(), tiltQ = new THREE.Quaternion();
+    const camPos = new THREE.Vector3(), camVel = new THREE.Vector3(), camInv = new THREE.Quaternion();
+
+    // Keep a flying cat on screen: bounce off the left and right edges and the near/far limits
+    function keepOnScreen() {
+      camera.updateMatrixWorld();
+      camPos.copy(catBody.position).applyMatrix4(camera.matrixWorldInverse);
+      camInv.copy(camera.quaternion).invert();
+      camVel.copy(catBody.velocity).applyQuaternion(camInv);
+      const DMIN = 1.3, DMAX = 13, E = 0.6;
+      const d = -camPos.z;
+      const hh = d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const xLim = Math.max(hh * camera.aspect - wallR, 0.08);
+      let hit = false;
+      if (camPos.x > xLim && camVel.x > 0) { camPos.x = xLim; camVel.x *= -E; hit = true; }
+      if (camPos.x < -xLim && camVel.x < 0) { camPos.x = -xLim; camVel.x *= -E; hit = true; }
+      if (d < DMIN && camVel.z > 0) { camPos.z = -DMIN; camVel.z *= -E; hit = true; }
+      if (d > DMAX && camVel.z < 0) { camPos.z = -DMAX; camVel.z *= -E; hit = true; }
+      if (hit) {
+        camPos.applyMatrix4(camera.matrixWorld);
+        camVel.applyQuaternion(camera.quaternion);
+        catBody.position.set(camPos.x, camPos.y, camPos.z);
+        catBody.velocity.set(camVel.x, camVel.y, camVel.z);
+        catBody.angularVelocity.scale(-0.7, catBody.angularVelocity);
+        squishVel -= Math.min(camVel.length() * 0.6, 5);
+      }
+    }
+
+    function dropFromSky() {
+      pivot.position.set(home.x, 3.2, home.z);
+      uprightYaw(pivot.quaternion, pivot.quaternion);
+      makeDynamic(_v.set(0, 0, 0), _v2.set(0, (Math.random() - 0.5) * 3, 0));
+    }
+
+    function updateCat(dt, t) {
+      if (!catBody) return;
+
+      if (state === "idle") {
+        if (!reduceMotion) pivot.rotateOnWorldAxis(UP, 0.26 * dt);   // the slow showroom spin
+      } else if (state === "held") {
+        pivot.position.lerp(holdTarget, 1 - Math.exp(-30 * dt));
+        const low = lowestOffset(pivot.quaternion);
+        if (pivot.position.y + low < 0) pivot.position.y = -low;
+        _v.copy(pivot.position).sub(prevPos).divideScalar(Math.max(dt, 1e-3));
+        heldVel.lerp(_v, 1 - Math.exp(-12 * dt));
+        prevPos.copy(pivot.position);
+        const side = heldVel.dot(_v.set(1, 0, 0).applyQuaternion(camera.quaternion));
+        const lean = THREE.MathUtils.clamp(-side * 0.12, -0.6, 0.6);
+        tiltQ.setFromAxisAngle(camera.getWorldDirection(_v).negate(), lean);
+        targetQ.copy(faceWallQ).premultiply(tiltQ);   // face the wall, ready to go
+        pivot.quaternion.slerp(targetQ, 1 - Math.exp(-8 * dt));
+      } else if (state === "flying") {
+        flyT += dt;
+        pivot.position.set(catBody.position.x, catBody.position.y, catBody.position.z);
+        pivot.quaternion.set(catBody.quaternion.x, catBody.quaternion.y, catBody.quaternion.z, catBody.quaternion.w);
+        const still = catBody.velocity.lengthSquared() < 0.06 && catBody.angularVelocity.lengthSquared() < 0.8;
+        restTimer = still ? restTimer + dt : 0;
+        if (catBody.position.y < -3) { dropFromSky(); return; }
+        if (restTimer > 0.35 || flyT > 9) {
+          makeKinematic();
+          state = "settling";
+          settleT = 0;
+        }
+      } else if (state === "settling") {
+        uprightYaw(pivot.quaternion, targetQ);
+        pivot.quaternion.slerp(targetQ, 1 - Math.exp(-7 * dt));
+        pivot.position.y += (-lowestOffset(pivot.quaternion) - pivot.position.y) * (1 - Math.exp(-10 * dt));
+        settleT += dt;
+        if (settleT > 0.9) {
+          pivot.quaternion.copy(targetQ);
+          const dist = Math.hypot(pivot.position.x - home.x, pivot.position.z - home.z);
+          if (dist > 2.2) { dropFromSky(); return; }   // too far to hop: fall back in from above
+          if (dist < 0.03 && Math.abs(pivot.position.y - home.y) < 0.03) { pivot.position.copy(home); state = "idle"; return; }
+          retFrom.copy(pivot.position);
+          retT = 0;
+          retDur = THREE.MathUtils.clamp(0.45 + dist * 0.35, 0.45, 1.2);
+          state = "returning";
+        }
+      } else if (state === "returning") {
+        retT = Math.min(retT + dt / retDur, 1);
+        const e = retT < 0.5 ? 2 * retT * retT : 1 - Math.pow(-2 * retT + 2, 2) / 2;
+        pivot.position.lerpVectors(retFrom, home, e);
+        const dist = Math.hypot(retFrom.x - home.x, retFrom.z - home.z);
+        pivot.position.y += Math.sin(Math.PI * retT) * (0.12 + dist * 0.12);
+        if (retT >= 1) {
+          pivot.position.copy(home);
+          squishVel -= 3;
+          state = "idle";
+        }
+      }
+
+      // drive the kinematic body from the animation, so it still shoves bricks around
+      if (state !== "flying" && dt > 0) {
+        catBody.velocity.set(
+          (pivot.position.x - catBody.position.x) / dt,
+          (pivot.position.y - catBody.position.y) / dt,
+          (pivot.position.z - catBody.position.z) / dt
+        );
+        catBody.quaternion.set(pivot.quaternion.x, pivot.quaternion.y, pivot.quaternion.z, pivot.quaternion.w);
+      }
+    }
+
+    // ---------- loop ----------
     const clock = new THREE.Clock();
+    let damageTimer = 0;
     renderer.setAnimationLoop(() => {
       const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
 
-      // damped spring back to 0
-      squishVel += (-180 * squish - 12 * squishVel) * dt;
-      squish += squishVel * dt;
-      const idle = reduceMotion ? 0 : Math.sin(t * 2.2) * 0.02; // gentle breathing
-      const sy = 1 + squish + idle;
-      const sxz = 1 / Math.sqrt(Math.max(sy, 0.2)); // keep volume roughly constant
-      turntable.scale.set(sxz, sy, sxz);
+      updateCat(dt, t);
+      world.step(1 / 120, dt, 8);
+      if (state === "flying") keepOnScreen();
 
-      controls.update();
+      for (const b of bricks) {
+        b.mesh.position.copy(b.body.position);
+        b.mesh.quaternion.copy(b.body.quaternion);
+      }
+      if (!signFallen && (damageTimer += dt) > 0.2) {
+        damageTimer = 0;
+        if (countSmashed() >= 2) signShouldFall = true;
+      }
+      if (signShouldFall && !signFallen) dropSign();
+      if (signDyn) {
+        arrow.quaternion.set(signDyn.quaternion.x, signDyn.quaternion.y, signDyn.quaternion.z, signDyn.quaternion.w);
+        arrow.position.set(signDyn.position.x, signDyn.position.y, signDyn.position.z)
+          .sub(_v.copy(arrowCOM).applyQuaternion(arrow.quaternion));
+      }
+
+      // squish spring
+      squishVel += (-180 * squish - 12 * squishVel) * dt;
+      squish = Math.max(squish + squishVel * dt, -0.6);
+      holdStretch += ((state === "held" ? 0.1 : 0) - holdStretch) * (1 - Math.exp(-10 * dt));
+      const breathe = reduceMotion || state !== "idle" ? 0 : Math.sin(t * 2.2) * 0.02;
+      const sy = 1 + squish + breathe + holdStretch;
+      const sxz = 1 / Math.sqrt(Math.max(sy, 0.2));
+      squashGroup.scale.set(sxz, sy, sxz);
+
+      // the arrow jabs toward the wall (until it falls)
+      if (!signFallen)
+        arrow.position.set(-1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), ARROW.tilt)
+          .multiplyScalar(reduceMotion ? 0 : Math.max(0, Math.sin(t * 5)) * 0.06);
+
       renderer.render(scene, camera);
     });
   </script>
