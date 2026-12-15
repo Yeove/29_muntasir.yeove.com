@@ -238,6 +238,42 @@
       return n;
     }
 
+    // ---------- hidden behind the wall: revealed when it's smashed ----------
+    const revealCanvas = document.createElement("canvas");
+    revealCanvas.width = 1024; revealCanvas.height = Math.round(1024 * wallH / wallW);   // same shape as the wall
+    const revealTex = new THREE.CanvasTexture(revealCanvas);
+    revealTex.colorSpace = THREE.SRGBColorSpace;
+    revealTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    const revealW = wallW, revealH = wallH;   // the same size as the wall's face
+    const reveal = new THREE.Mesh(
+      new THREE.PlaneGeometry(revealW, revealH),
+      new THREE.MeshBasicMaterial({ map: revealTex, transparent: true, depthWrite: false, toneMapped: false })
+    );
+    // just behind the wall's back face, turned to the same angle as the wall
+    reveal.position.set(0, wallH / 2, -WALL.bd / 2 - 0.02).applyQuaternion(wallQ).add(wallOrigin);
+    reveal.quaternion.copy(wallQ);
+    scene.add(reveal);
+    function drawReveal() {
+      const c = revealCanvas.getContext("2d");
+      const W = revealCanvas.width, H = revealCanvas.height;
+      c.clearRect(0, 0, W, H);
+      c.fillStyle = "#111111";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      const font = (px) => `800 ${px}px "Montserrat", "Arial Black", sans-serif`;
+      c.font = font(200);
+      const big = 200 * ((W * 0.94) / c.measureText("WallpaperVR").width);   // spans the wall's width
+      const small = big * 0.6, gap = big * 0.3;
+      const top = (H - (big + gap + small)) / 2;                                // both lines centred on the wall
+      c.font = font(big);
+      c.fillText("WallpaperVR", W / 2, top + big / 2);
+      c.font = font(small);
+      c.fillText("Q1 2027", W / 2, top + big + gap + small / 2);
+      revealTex.needsUpdate = true;
+    }
+    drawReveal();
+    document.fonts.load('800 200px "Montserrat"').then(drawReveal).catch(() => {});
+
     // ---------- the big red "GAME HERE" arrow, pointing down at the wall ----------
     const ARROW = { L: 1.15, headLen: 0.38, headH: 0.3, shaftH: 0.13, depth: 0.06, tilt: 0.4 };
     function arrowShape(m) {
@@ -269,7 +305,7 @@
       extrude(arrowShape(0.035), ARROW.depth * 0.6),
       new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.6 })
     );
-    arrowRim.position.z = -0.02;
+    arrowRim.position.z = (ARROW.depth - ARROW.depth * 0.6) / 2;   // centred: a white edge on both faces
     arrowRed.castShadow = arrowRim.castShadow = true;
     arrow.add(arrowRim, arrowRed);
 
@@ -285,7 +321,10 @@
       new THREE.MeshBasicMaterial({ map: textTex, transparent: true, toneMapped: false })
     );
     arrowText.position.set(ARROW.headLen + 0.01 + textW / 2, 0, ARROW.depth + 0.012);
-    arrow.add(arrowText);
+    const arrowTextBack = arrowText.clone();                         // same text on the back face
+    arrowTextBack.rotation.y = Math.PI;
+    arrowTextBack.position.z = -0.012;
+    arrow.add(arrowText, arrowTextBack);
     function drawArrowText() {
       const c = textCanvas.getContext("2d");
       const W = textCanvas.width, H = textCanvas.height;
@@ -428,6 +467,7 @@
         catBody.position.set(home.x, home.y, home.z);
         catBody.addEventListener("collide", (e) => {
           if (state !== "flying") return;
+          if (brickBodies.has(e.body)) hitWall = true;
           const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
           if (v > 1.5) squishVel -= Math.min(v * 1.1, 9);
         });
@@ -467,6 +507,7 @@
       catBody.wakeUp();
       state = "flying";
       flyT = 0;
+      hitWall = false;
       restTimer = 0;
     }
     function makeKinematic() {
@@ -493,11 +534,103 @@
       const y = THREE.MathUtils.clamp(p.y, -lowestOffset(pivot.quaternion), 2.2);
       return p.set(throwDir.x * along, y, throwDir.z * along);
     }
+
+    // ---------- the sign explodes away when the cat breaks through the wall ----------
+    let signExploded = false;
+    const shards = [];
+    const shardGeo = new THREE.BoxGeometry(0.05, 0.05, 0.015);
+    const puffs = [];
+    const puffGeo = new THREE.SphereGeometry(1, 20, 14);
+
+    // Behind the wall and off to one side: on screen, and not hidden behind what's left of the wall
+    function pickLandingSpot() {
+      camera.updateMatrixWorld();
+      const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).setY(0).normalize();
+      const q = new THREE.Vector3();
+      let wallMinX = Infinity, wallMaxX = -Infinity;
+      for (const sx of [-1, 1]) for (const y of [0, wallH]) {
+        q.set(sx * wallW / 2, y, 0).applyQuaternion(wallQ).add(wallOrigin).project(camera);
+        wallMinX = Math.min(wallMinX, q.x); wallMaxX = Math.max(wallMaxX, q.x);
+      }
+      const ok = (p) => {
+        const xs = [-0.75, 0.75].map((o) => q.copy(p).addScaledVector(camRight, o).project(camera).x);
+        const lo = Math.min(...xs), hi = Math.max(...xs);
+        const ys = q.copy(p).project(camera).y, top = q.copy(p).setY(0.6).project(camera).y;
+        const onScreen = lo > -0.8 && hi < 0.8 && ys > -0.8 && top < 0.8;
+        const clearOfWall = lo > wallMaxX + 0.02 || hi < wallMinX - 0.02;
+        return onScreen && clearOfWall;
+      };
+      let best = null, bestScore = -Infinity;
+      for (const d of [3.0, 2.5, 2.0, 1.5, 1.0])
+        for (let lat = -2.2; lat <= 2.2; lat += 0.2) {
+          const p = wallOrigin.clone().addScaledVector(throwDir, d).addScaledVector(camRight, lat).setY(0.05);
+          if (!ok(p)) continue;
+          const score = d * 0.5 - Math.abs(q.copy(p).project(camera).x) * 2;   // far away, but central
+          if (score > bestScore) { bestScore = score; best = p; }
+        }
+      return best || wallOrigin.clone().addScaledVector(camRight, 1.4).setY(0.05);
+    }
+
+    function burst(at) {
+      for (let i = 0; i < 40; i++) {
+        const m = new THREE.Mesh(shardGeo, i % 3 ? arrowRed.material : arrowRim.material);
+        m.position.copy(at);
+        m.castShadow = true;
+        const v = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.9 + 0.1, Math.random() - 0.5)
+          .normalize().multiplyScalar(2 + Math.random() * 3.5);
+        const spin = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(30);
+        shards.push({ m, v, spin, life: 1.1 + Math.random() * 0.8 });
+        scene.add(m);
+      }
+      const puff = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ color: "#fff4e6", transparent: true, opacity: 0.9, depthWrite: false }));
+      puff.position.copy(at);
+      puffs.push({ m: puff, t: 0 });
+      scene.add(puff);
+    }
+
+    function explodeSign() {
+      if (signExploded) return;
+      signExploded = true;
+      dropSign();                                   // no-op if it already fell
+      const start = new THREE.Vector3(signDyn.position.x, signDyn.position.y, signDyn.position.z);
+      const land = pickLandingSpot();
+      const T = 1.0, g = -world.gravity.y;          // one-second arc to the landing spot
+      const v = land.clone().sub(start).divideScalar(T);
+      v.y = (land.y - start.y + 0.5 * g * T * T) / T;
+      signDyn.wakeUp();
+      signDyn.velocity.set(v.x, v.y, v.z);
+      signDyn.angularVelocity.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+      burst(start);
+      squishVel -= 4;
+    }
+
+    function updateEffects(dt) {
+      for (let i = shards.length - 1; i >= 0; i--) {
+        const s = shards[i];
+        s.v.y -= 12 * dt;
+        s.m.position.addScaledVector(s.v, dt);
+        if (s.m.position.y < 0.025) { s.m.position.y = 0.025; s.v.multiplyScalar(0.35); s.v.y = Math.abs(s.v.y) * 0.4; }
+        s.m.rotation.x += s.spin.x * dt; s.m.rotation.y += s.spin.y * dt; s.m.rotation.z += s.spin.z * dt;
+        s.life -= dt;
+        s.m.scale.setScalar(THREE.MathUtils.clamp(s.life / 0.4, 0, 1));
+        if (s.life <= 0) { scene.remove(s.m); shards.splice(i, 1); }
+      }
+      for (let i = puffs.length - 1; i >= 0; i--) {
+        const p = puffs[i];
+        p.t += dt / 0.35;
+        p.m.scale.setScalar(0.1 + p.t * 0.8);
+        p.m.material.opacity = 0.9 * (1 - p.t);
+        if (p.t >= 1) { scene.remove(p.m); p.m.material.dispose(); puffs.splice(i, 1); }
+      }
+    }
     const retFrom = new THREE.Vector3();
     let samples = [], down = null, activePointer = null, stateBeforeGrab = "idle";
+    let hitWall = false;   // has the cat hit any bricks on this throw?
+    const brickBodies = new Set(bricks.map((b) => b.body));
     let restTimer = 0, settleT = 0, retT = 0, retDur = 1, flyT = 0, holdStretch = 0;
     let squish = 0, squishVel = 0;
     const MAX_FLICK = 11;
+    const TOSS_FORCE = 5;   // tosses hit five times as hard
 
     const canvas = renderer.domElement;
     const raycaster = new THREE.Raycaster();
@@ -524,11 +657,18 @@
       const g = -world.gravity.y;
       const denom = 2 * Math.cos(theta) ** 2 * (D * Math.tan(theta) - h);
       const v0 = (denom > 0 ? Math.sqrt((g * D * D) / denom) : 8) * Math.sqrt(power);
-      return target.normalize().multiplyScalar(v0 * Math.cos(theta)).addScaledVector(UP, v0 * Math.sin(theta));
+      // at TOSS_FORCE times that speed, take the flat (low-angle) path that still hits the same spot
+      const v = v0 * TOSS_FORCE;
+      const disc = v ** 4 - g * (g * D * D + 2 * h * v * v);
+      const flat = disc > 0 ? Math.atan((v * v - Math.sqrt(disc)) / (g * D)) : theta;
+      return target.normalize().multiplyScalar(v * Math.cos(flat)).addScaledVector(UP, v * Math.sin(flat));
     }
     function launch(vel, spin) {
       const ang = new THREE.Vector3(vel.z, 0, -vel.x).multiplyScalar(1.4);
       ang.y += (Math.random() - 0.5) * vel.length() * spin;
+      if (ang.length() > 6) ang.setLength(6);   // a tumble, not a propeller: fast spins flip the cat skyward on impact
+      // wake the wall so the bricks take the hit, rather than acting solid for the first contact
+      for (const b of bricks) b.body.wakeUp();
       makeDynamic(vel, ang);
     }
     function endHold() {
@@ -540,6 +680,7 @@
     // Right-click: toss the cat at the wall (while holding it, or straight off the ground)
     function tossAtWall() {
       if (state === "held") endHold();
+      else if (state === "idle") pivot.position.y += 0.1;      // hop off the ground first
       else if (state === "flying") pivot.position.set(catBody.position.x, catBody.position.y, catBody.position.z);
       const vel = lobAtWall(pivot.position, (Math.random() - 0.5) * 0.2, 0.9 + Math.random() * 0.22);
       launch(vel, 1.2);
@@ -616,8 +757,13 @@
       const speed = vel.length();
 
       const forward = vel.dot(throwDir);
-      if (forward > 0) vel.y += forward * 0.35;
-      if (speed > 1.2) { launch(vel, 1.5); return; }
+      if (forward > 0) vel.y += forward * 0.2;
+      if (speed > 1.2) {
+        vel.multiplyScalar(TOSS_FORCE);
+        vel.y = Math.min(vel.y, 5);   // hard and flat at the wall, not off into the sky
+        launch(vel, 1.5);
+        return;
+      }
       makeDynamic(vel, _v2.set(0, 0, 0));
     }
     canvas.addEventListener("pointerup", release);
@@ -688,8 +834,15 @@
         pivot.quaternion.slerp(targetQ, 1 - Math.exp(-8 * dt));
       } else if (state === "flying") {
         flyT += dt;
+        if (catBody.velocity.y > 7) catBody.velocity.y = 7;   // big hits shove it along, not into orbit
         pivot.position.set(catBody.position.x, catBody.position.y, catBody.position.z);
         pivot.quaternion.set(catBody.quaternion.x, catBody.quaternion.y, catBody.quaternion.z, catBody.quaternion.w);
+        // smashed through the wall? (hit bricks on this throw and is now past it)
+        if (hitWall && !signExploded) {
+          const along = pivot.position.x * throwDir.x + pivot.position.z * throwDir.z;
+          const across = Math.abs(pivot.position.x * throwNormal.x + pivot.position.z * throwNormal.z);
+          if (along > throwDist + 0.15 && across < wallW / 2 + 0.5) explodeSign();
+        }
         const still = catBody.velocity.lengthSquared() < 0.06 && catBody.angularVelocity.lengthSquared() < 0.8;
         restTimer = still ? restTimer + dt : 0;
         if (catBody.position.y < -3) { dropFromSky(); return; }
@@ -745,7 +898,7 @@
       const t = clock.elapsedTime;
 
       updateCat(dt, t);
-      world.step(1 / 120, dt, 8);
+      world.step(1 / 240, dt, 16);   // small steps so a fast cat can't skip through bricks
       if (state === "flying") keepOnScreen();
 
       for (const b of bricks) {
@@ -777,6 +930,7 @@
         arrow.position.set(-1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), ARROW.tilt)
           .multiplyScalar(reduceMotion ? 0 : Math.max(0, Math.sin(t * 5)) * 0.06);
 
+      updateEffects(dt);
       renderer.render(scene, camera);
     });
   </script>
