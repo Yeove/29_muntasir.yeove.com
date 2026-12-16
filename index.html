@@ -1259,7 +1259,7 @@
         bones[eye].white = w;
       }
       const g = { root, model, hit, bones, state: "work", t: 0, yaw: 0, walk: 0, phase: Math.random() * 6, walking: false,
-                  brick: null, path: [], body: null, foot: 0, leapT: -1, leap: 0, look: 0, carry: 0, flail: 0, air: 0, bend: 0, hop: 0, arms: 0, wait: 0 };
+                  brick: null, path: [], body: null, foot: 0, leapT: -1, leapK: 0, leap: 0, landSq: 0, look: 0, carry: 0, flail: 0, air: 0, bend: 0, hop: 0, arms: 0, wait: 0 };
       hit.userData.g = g;
       root.position.copy(offscreenSpot());
       g.yaw = yawFacing(wallOrigin.x - root.position.x, wallOrigin.z - root.position.z);
@@ -1315,7 +1315,10 @@
         w.visible = fright > 0.04;
         w.scale.set(1, white / pupil, white / pupil);   // (the bone's shrink undone: its own size)
       }
-      g.model.rotation.z = -g.bend * 0.45;   // leaning forward, over his boots
+      // hopping: leaning into it as he goes up, back as he comes down; stretched out in the air, squashed as he lands
+      g.model.rotation.z = -g.bend * 0.45 - g.leap * 0.25 * Math.cos(Math.PI * g.leapK);   // (leaning forward, over his boots)
+      const sy = 1 + g.leap * 0.1 * Math.sin(Math.PI * g.leapK) - 0.2 * g.landSq, sxz = 1 / Math.sqrt(sy);
+      g.model.scale.set(gnomeScale * sxz, gnomeScale * sy, gnomeScale * sxz);
       g.model.position.y = Math.abs(Math.sin(g.phase)) * 0.014 * g.walk + g.hop;
       g.walking = false;
     }
@@ -1643,6 +1646,31 @@
       return best;
     }
 
+    // ---- a little puff of dust where he lands
+    const dustGeo = new THREE.SphereGeometry(1, 10, 8);
+    const dusts = [];
+    function dust(x, y, z, n) {
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + Math.random() * 0.6;
+        const m = new THREE.Mesh(dustGeo, new THREE.MeshBasicMaterial({ color: "#f1dccb", transparent: true, opacity: 0.7, depthWrite: false }));
+        m.position.set(x, y + 0.015, z);
+        dusts.push({ m, t: 0, size: 0.022 + Math.random() * 0.012,
+                     v: new THREE.Vector3(Math.cos(a), 0.25, Math.sin(a)).multiplyScalar(0.3 + Math.random() * 0.25) });
+        scene.add(m);
+      }
+    }
+    function updateDust(dt) {
+      for (let i = dusts.length - 1; i >= 0; i--) {
+        const d = dusts[i];
+        d.t += dt / 0.45;
+        d.m.position.addScaledVector(d.v, dt);
+        d.v.multiplyScalar(Math.exp(-5 * dt));
+        d.m.scale.setScalar(d.size * (0.5 + 1.2 * d.t));
+        d.m.material.opacity = 0.7 * (1 - d.t);
+        if (d.t >= 1) { scene.remove(d.m); d.m.material.dispose(); dusts.splice(i, 1); }
+      }
+    }
+
     // ---- a brick in his way, walking: he hops over it (clean over, landing on the far side; a pile too long to clear,
     // up onto it)
     const LEAP_LOOK = [0.08, 0.14, 0.2];   // (how far ahead he looks for one: a step or so)
@@ -1659,7 +1687,7 @@
         if (h <= g.foot + 0.03) { clear = d; break; }
         peak = Math.max(peak, h);
       }
-      const span = clear > 0 ? clear + 0.07 : near + 0.25;   // (landing just past it, or up on the pile)
+      const span = clear > 0 ? clear + FOOT_R + 0.08 : near + 0.25;   // (landing just past it, boots and all; or up on the pile)
       g.leapT = 0;
       g.leapDur = THREE.MathUtils.clamp(span / GNOME_SPEED, 0.3, 0.75);
       g.leapFrom = g.foot;
@@ -1873,11 +1901,18 @@
         // on his feet: on the ground, or up on the fallen bricks he walks over (a quick step up; down off one, he drops)
         const floor = floorUnder(g);
         if (g.leapT < 0 && g.walking) startLeap(g);
+        if (g.leapT < 0 && g.walking && floor < g.foot - 0.05)   // off the end of a brick: a little hop down
+          Object.assign(g, { leapT: 0, leapDur: 0.28, leapFrom: g.foot, leapTo: floor, leapH: 0.04 });
         if (g.leapT >= 0) {   // mid-hop: up over it, and down where he comes to (never through what's under him)
           g.leapT = Math.min(g.leapT + dt / g.leapDur, 1);
-          const k = g.leapT;
+          const k = (g.leapK = g.leapT);
           g.foot = Math.max(floor, g.leapFrom + (g.leapTo - g.leapFrom) * k + g.leapH * Math.sin(Math.PI * k));
-          if (k >= 1) g.leapT = -1;   // (down: from here, he walks on whatever's under him)
+          if (k >= 1) {   // down: from here, he walks on whatever's under him
+            g.leapT = -1;
+            const fell = g.leapH + Math.max(0, g.leapFrom - g.foot);   // (how far he's come down)
+            g.landSq = THREE.MathUtils.clamp(fell * 4, 0.35, 1);
+            dust(p.x, g.foot, p.z, fell > 0.12 ? 6 : 4);
+          }
         } else {
           g.foot += (floor - g.foot) * (1 - Math.exp(-(floor > g.foot ? 18 : 14) * dt));
           if (Math.abs(floor - g.foot) < 1e-3) g.foot = floor;
@@ -1886,6 +1921,7 @@
         g.root.quaternion.setFromAxisAngle(UP, g.yaw);
       } else g.leapT = -1;
       g.leap += ((g.leapT >= 0 ? 1 : 0) - g.leap) * (1 - Math.exp(-14 * dt));
+      g.landSq *= Math.exp(-9 * dt);
       const ease = 1 - Math.exp(-12 * dt);
       g.carry += (carry - g.carry) * ease;
       g.bend += (bend - g.bend) * ease;
@@ -1896,6 +1932,7 @@
     }
 
     function updateGnomes(dt, time) {
+      updateDust(dt);
       for (const b of bricks)   // flung by a blast: off the screen's edges, back into the picture (as the cat is), till it slows
         if (b.flung) {
           if (b.out || b.body.velocity.lengthSquared() < 4) b.flung = false;
