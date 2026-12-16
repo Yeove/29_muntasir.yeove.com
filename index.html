@@ -1259,7 +1259,7 @@
         bones[eye].white = w;
       }
       const g = { root, model, hit, bones, state: "work", t: 0, yaw: 0, walk: 0, phase: Math.random() * 6, walking: false,
-                  brick: null, path: [], body: null, look: 0, carry: 0, flail: 0, air: 0, bend: 0, hop: 0, arms: 0, wait: 0 };
+                  brick: null, path: [], body: null, foot: 0, look: 0, carry: 0, flail: 0, air: 0, bend: 0, hop: 0, arms: 0, wait: 0 };
       hit.userData.g = g;
       root.position.copy(offscreenSpot());
       g.yaw = yawFacing(wallOrigin.x - root.position.x, wallOrigin.z - root.position.z);
@@ -1603,6 +1603,46 @@
     canvas.addEventListener("pointerup", releaseGnome);
     canvas.addEventListener("pointercancel", releaseGnome);
 
+    // ---- what's under his feet: the ground, or a fallen brick he's walked up onto
+    // (a loose brick's top no higher than STEP_UP above his feet, he steps up onto; higher, he goes on through, as before.
+    // Bricks still in the wall don't count: he'd only be climbing the wall)
+    const STEP_UP = 0.33;
+    const FOOT_R = 0.045;                   // (his boots: felt for a little way round his middle)
+    const _fq = new CANNON.Quaternion(), _fo = new CANNON.Vec3(), _fd = new CANNON.Vec3(), DOWN = new CANNON.Vec3(0, -1, 0);
+    function brickTopUnder(x, z, top) {   // the highest loose brick's top straight down from (x, top, z); 0 if none
+      let best = 0;
+      for (const b of bricks) {
+        if (b.out) continue;
+        const bp = b.body.position;
+        if (Math.abs(bp.x - x) > 0.3 || Math.abs(bp.z - z) > 0.3 || bp.y - 0.2 > top || inPlace(b)) continue;
+        // a ray straight down, in the brick's own frame, through its box: where it goes in
+        b.body.quaternion.conjugate(_fq);
+        _fq.vmult(_fo.set(x - bp.x, top - bp.y, z - bp.z), _fo);
+        _fq.vmult(DOWN, _fd);
+        const h = { x: b.w / 2, y: WALL.bh / 2, z: WALL.bd / 2 };
+        let tIn = -Infinity, tOut = Infinity;
+        for (const k of ["x", "y", "z"]) {
+          const o = _fo[k], d = _fd[k];
+          if (Math.abs(d) < 1e-6) { if (Math.abs(o) > h[k]) { tIn = Infinity; break; } continue; }
+          let t0 = (-h[k] - o) / d, t1 = (h[k] - o) / d;
+          if (t0 > t1) [t0, t1] = [t1, t0];
+          tIn = Math.max(tIn, t0);
+          tOut = Math.min(tOut, t1);
+        }
+        if (tIn > 0 && tIn <= tOut && tIn < Infinity) best = Math.max(best, top - tIn);   // (from above it: not from inside)
+      }
+      return best;
+    }
+    function floorUnder(g) {   // the highest thing under his boots he can step up onto
+      const p = g.root.position, top = (g.foot || 0) + STEP_UP;
+      let best = brickTopUnder(p.x, p.z, top);
+      for (let i = 0; i < 4; i++) {
+        const a = g.yaw + (i * Math.PI) / 2;
+        best = Math.max(best, brickTopUnder(p.x + Math.cos(a) * FOOT_R, p.z - Math.sin(a) * FOOT_R, top));
+      }
+      return best;
+    }
+
     // ---- each frame
     function updateGnome(g, dt, time) {
       g.t += dt;
@@ -1790,6 +1830,8 @@
             g.t = 0;
             g.upFrom = g.root.quaternion.clone();
             g.upFromY = p.y;
+            g.foot = p.y;
+            g.upToY = floorUnder(g);   // (on his feet on whatever he's come down on)
             uprightYaw(g.root.quaternion, _gq);
             g.yaw = 2 * Math.atan2(_gq.y, _gq.w);
           }
@@ -1798,13 +1840,17 @@
         case "getup": {
           const k = smooth(0, 0.55, g.t);
           g.root.quaternion.slerpQuaternions(g.upFrom, _gq.setFromAxisAngle(UP, g.yaw), k);
-          p.y = g.upFromY * (1 - k);
-          if (g.t > 0.6) { p.y = 0; g.state = "work"; }
+          p.y = g.upFromY + (g.upToY - g.upFromY) * k;
+          if (g.t > 0.6) { p.y = g.foot = g.upToY; g.state = "work"; }
           break;
         }
       }
       if (g.state !== "held" && g.state !== "fly" && g.state !== "getup" && g.state !== "gone") {
-        p.y = 0;
+        // on his feet: on the ground, or up on the fallen bricks he walks over (a quick step up; down off one, he drops)
+        const floor = floorUnder(g);
+        g.foot += (floor - g.foot) * (1 - Math.exp(-(floor > g.foot ? 18 : 14) * dt));
+        if (Math.abs(floor - g.foot) < 1e-3) g.foot = floor;
+        p.y = g.foot;
         g.root.quaternion.setFromAxisAngle(UP, g.yaw);
       }
       const ease = 1 - Math.exp(-12 * dt);
