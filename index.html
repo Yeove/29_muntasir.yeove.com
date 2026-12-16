@@ -1259,7 +1259,7 @@
         bones[eye].white = w;
       }
       const g = { root, model, hit, bones, state: "work", t: 0, yaw: 0, walk: 0, phase: Math.random() * 6, walking: false,
-                  brick: null, path: [], body: null, foot: 0, look: 0, carry: 0, flail: 0, air: 0, bend: 0, hop: 0, arms: 0, wait: 0 };
+                  brick: null, path: [], body: null, foot: 0, leapT: -1, leap: 0, look: 0, carry: 0, flail: 0, air: 0, bend: 0, hop: 0, arms: 0, wait: 0 };
       hit.userData.g = g;
       root.position.copy(offscreenSpot());
       g.yaw = yawFacing(wallOrigin.x - root.position.x, wallOrigin.z - root.position.z);
@@ -1281,7 +1281,7 @@
       for (const [side, off, out] of [["l", 0, 1], ["r", Math.PI, -1]]) {   // (out: the way that's away from his middle, turning about x)
         // flying: his legs kicking every which way, his arms windmilling up and down and flung out to the sides
         const air = g.air;
-        const leg = Math.sin(g.phase + off) * 0.6 * g.walk + g.flail * Math.sin(time * 21 + off) * 0.7 + g.bend * 0.5 + air * Math.sin(time * 19 + off * 1.3) * 1.1;
+        const leg = Math.sin(g.phase + off) * 0.6 * g.walk + g.flail * Math.sin(time * 21 + off) * 0.7 + g.bend * 0.5 + air * Math.sin(time * 19 + off * 1.3) * 1.1 + g.leap * 0.75 * Math.cos(off);
         const legOut = air * 0.4 * (1 + Math.sin(time * 9.5 + off * 0.7)) * out;
         const hip = B["thigh_" + side];
         if (hip) {
@@ -1292,7 +1292,7 @@
         const arm = B["arm_" + side];
         if (arm) {
           const free = -Math.sin(g.phase + off) * 0.55 * g.walk + g.flail * (2.4 + Math.sin(time * 17 + off) * 0.6) + air * (1.6 + 1.6 * Math.sin(time * 14 + off * 1.7));
-          const a = free * (1 - g.carry) + g.carry * 1.2 + g.arms;
+          const a = free * (1 - g.carry) + g.carry * 1.2 + g.arms + g.leap * 1.3 * (1 - g.carry);
           const armOut = air * (0.7 + 0.6 * Math.sin(time * 11 + off)) * out;
           swingBone(arm, arm.p, _pq.setFromAxisAngle(Z_AXIS, a).premultiply(_pq2.setFromAxisAngle(X_AXIS, armOut)));
         }
@@ -1609,10 +1609,10 @@
     const STEP_UP = 0.33;
     const FOOT_R = 0.045;                   // (his boots: felt for a little way round his middle)
     const _fq = new CANNON.Quaternion(), _fo = new CANNON.Vec3(), _fd = new CANNON.Vec3(), DOWN = new CANNON.Vec3(0, -1, 0);
-    function brickTopUnder(x, z, top) {   // the highest loose brick's top straight down from (x, top, z); 0 if none
+    function brickTopUnder(x, z, top, skip = null) {   // the highest loose brick's top straight down from (x, top, z); 0 if none
       let best = 0;
       for (const b of bricks) {
-        if (b.out) continue;
+        if (b.out || b === skip) continue;
         const bp = b.body.position;
         if (Math.abs(bp.x - x) > 0.3 || Math.abs(bp.z - z) > 0.3 || bp.y - 0.2 > top || inPlace(b)) continue;
         // a ray straight down, in the brick's own frame, through its box: where it goes in
@@ -1635,12 +1635,36 @@
     }
     function floorUnder(g) {   // the highest thing under his boots he can step up onto
       const p = g.root.position, top = (g.foot || 0) + STEP_UP;
-      let best = brickTopUnder(p.x, p.z, top);
+      let best = brickTopUnder(p.x, p.z, top, g.brick);   // (not the one he's come for)
       for (let i = 0; i < 4; i++) {
         const a = g.yaw + (i * Math.PI) / 2;
-        best = Math.max(best, brickTopUnder(p.x + Math.cos(a) * FOOT_R, p.z - Math.sin(a) * FOOT_R, top));
+        best = Math.max(best, brickTopUnder(p.x + Math.cos(a) * FOOT_R, p.z - Math.sin(a) * FOOT_R, top, g.brick));
       }
       return best;
+    }
+
+    // ---- a brick in his way, walking: he hops over it (clean over, landing on the far side; a pile too long to clear,
+    // up onto it)
+    const LEAP_LOOK = [0.08, 0.14, 0.2];   // (how far ahead he looks for one: a step or so)
+    function startLeap(g) {
+      const p = g.root.position, fx = Math.cos(g.yaw), fz = -Math.sin(g.yaw), top = g.foot + STEP_UP;
+      const at = (d) => brickTopUnder(p.x + fx * d, p.z + fz * d, top, g.brick);
+      let near = -1;
+      for (const d of LEAP_LOOK) if (at(d) > g.foot + 0.03) { near = d; break; }
+      if (near < 0) return;
+      // how far it goes on, and how high it gets: from there, along till the ground's back down
+      let peak = g.foot, clear = -1;
+      for (let d = near; d <= near + 0.6; d += 0.03) {
+        const h = at(d);
+        if (h <= g.foot + 0.03) { clear = d; break; }
+        peak = Math.max(peak, h);
+      }
+      const span = clear > 0 ? clear + 0.07 : near + 0.25;   // (landing just past it, or up on the pile)
+      g.leapT = 0;
+      g.leapDur = THREE.MathUtils.clamp(span / GNOME_SPEED, 0.3, 0.75);
+      g.leapFrom = g.foot;
+      g.leapTo = clear > 0 ? g.foot : peak;
+      g.leapH = peak - g.foot + 0.08;
     }
 
     // ---- each frame
@@ -1848,11 +1872,20 @@
       if (g.state !== "held" && g.state !== "fly" && g.state !== "getup" && g.state !== "gone") {
         // on his feet: on the ground, or up on the fallen bricks he walks over (a quick step up; down off one, he drops)
         const floor = floorUnder(g);
-        g.foot += (floor - g.foot) * (1 - Math.exp(-(floor > g.foot ? 18 : 14) * dt));
-        if (Math.abs(floor - g.foot) < 1e-3) g.foot = floor;
+        if (g.leapT < 0 && g.walking) startLeap(g);
+        if (g.leapT >= 0) {   // mid-hop: up over it, and down where he comes to (never through what's under him)
+          g.leapT = Math.min(g.leapT + dt / g.leapDur, 1);
+          const k = g.leapT;
+          g.foot = Math.max(floor, g.leapFrom + (g.leapTo - g.leapFrom) * k + g.leapH * Math.sin(Math.PI * k));
+          if (k >= 1) g.leapT = -1;   // (down: from here, he walks on whatever's under him)
+        } else {
+          g.foot += (floor - g.foot) * (1 - Math.exp(-(floor > g.foot ? 18 : 14) * dt));
+          if (Math.abs(floor - g.foot) < 1e-3) g.foot = floor;
+        }
         p.y = g.foot;
         g.root.quaternion.setFromAxisAngle(UP, g.yaw);
-      }
+      } else g.leapT = -1;
+      g.leap += ((g.leapT >= 0 ? 1 : 0) - g.leap) * (1 - Math.exp(-14 * dt));
       const ease = 1 - Math.exp(-12 * dt);
       g.carry += (carry - g.carry) * ease;
       g.bend += (bend - g.bend) * ease;
