@@ -82,6 +82,59 @@
     }
     #loading.hidden { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.4s, visibility 0s 0.4s; }
 
+    /* the trailer: over the scene, under the "VRWallpaper" sign, once the camera's above it (placed by layoutTrailer) */
+    #trailer, #trailer-back {
+      position: fixed;
+      z-index: 3;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.25s, visibility 0s 0.25s;
+    }
+    #trailer.on, #trailer-back.on { opacity: 1; visibility: visible; transition: opacity 0.7s; }
+    #trailer {
+      display: block;
+      overflow: hidden;
+      border-radius: 14px;
+      background: #1c1411;
+      box-shadow: 0 18px 50px rgba(43, 29, 22, 0.35);
+    }
+    #trailer video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transition: opacity 0.7s;
+    }
+    #trailer.has-video video { opacity: 1; }
+    #trailer span {   /* in the middle till there's a video to show, then in its corner */
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      padding: 0.6em 1em;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #1c1411;
+      font-weight: 500;
+      font-size: 1rem;
+      white-space: nowrap;
+    }
+    #trailer.has-video span { left: auto; top: auto; right: 0.8rem; bottom: 0.8rem; transform: none; font-size: 0.85rem; }
+    #trailer-back {
+      top: 1rem;
+      left: 1rem;
+      padding: 0.6em 1em;
+      border: 0;
+      border-radius: 999px;
+      background: var(--ink);
+      color: var(--bg-1);
+      font: 500 0.9rem "Inter", system-ui, sans-serif;
+      cursor: pointer;
+    }
+    #trailer:focus-visible, #trailer-back:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+
   </style>
 </head>
 <body>
@@ -95,6 +148,11 @@
     <div id="loading">Fetching the cat…</div>
   </main>
 
+  <a id="trailer" href="https://steamcommunity.com/groups/Yeove" target="_blank" rel="noopener" aria-label="VRWallpaper on Steam (opens in a new tab)">
+    <video muted loop playsinline preload="none"></video>
+    <span>View on Steam ↗</span>
+  </a>
+  <button id="trailer-back" type="button">← Back</button>
 
   <script type="importmap">
     {
@@ -129,6 +187,9 @@
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
+    // The usual view, kept even while the camera's off over the "VRWallpaper" sign: the screen's edges that things bounce
+    // off, walk in from and land inside are always this one's, so the scene carries on just the same
+    const homeCam = camera.clone();
 
     scene.add(new THREE.HemisphereLight(0xfff6ee, 0xd8a48a, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -485,19 +546,20 @@
       for (let s = 0; s <= 1.6; s += 0.1) {
         for (let k = 1; k <= best.k; k += 0.04) {
           tgt.set(s, half.y * 0.9, 0);
-          camera.position.copy(tgt).addScaledVector(camOffset, k);
-          camera.lookAt(tgt);
-          camera.updateMatrixWorld();
-          if (pts.every((p) => { v.copy(p).project(camera); return Math.abs(v.x) < 0.95 && v.y < band.top && v.y > band.bot; })) {
+          homeCam.position.copy(tgt).addScaledVector(camOffset, k);
+          homeCam.lookAt(tgt);
+          homeCam.updateMatrixWorld();
+          if (pts.every((p) => { v.copy(p).project(homeCam); return Math.abs(v.x) < 0.95 && v.y < band.top && v.y > band.bot; })) {
             if (k < best.k - 0.02) best = { s, k };
             break;
           }
         }
       }
       tgt.set(best.s, half.y * 0.9, 0);
-      camera.position.copy(tgt).addScaledVector(camOffset, best.k);
-      camera.lookAt(tgt);
-      camera.updateMatrixWorld();
+      homeCam.position.copy(tgt).addScaledVector(camOffset, best.k);
+      homeCam.lookAt(tgt);
+      homeCam.updateMatrixWorld();
+      placeCamera();
     }
 
     new GLTFLoader().load(
@@ -545,12 +607,13 @@
         world.addBody(catBody);
 
         frame();
-        loadingEl.classList.add("hidden");
+        loaded();
       },
       undefined,
       (err) => {
         console.error(err);
         loadingEl.textContent = "The cat could not be loaded. Open this page through a web server, not as a file.";
+        loaded();
       }
     );
 
@@ -615,18 +678,18 @@
 
     // Behind the wall and off to one side: on screen, and not hidden behind what's left of the wall
     function pickLandingSpot() {
-      camera.updateMatrixWorld();
-      const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).setY(0).normalize();
+      homeCam.updateMatrixWorld();
+      const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(homeCam.quaternion).setY(0).normalize();
       const q = new THREE.Vector3();
       let wallMinX = Infinity, wallMaxX = -Infinity;
       for (const sx of [-1, 1]) for (const y of [0, wallH]) {
-        q.set(sx * wallW / 2, y, 0).applyQuaternion(wallQ).add(wallOrigin).project(camera);
+        q.set(sx * wallW / 2, y, 0).applyQuaternion(wallQ).add(wallOrigin).project(homeCam);
         wallMinX = Math.min(wallMinX, q.x); wallMaxX = Math.max(wallMaxX, q.x);
       }
       const ok = (p) => {
-        const xs = [-0.75, 0.75].map((o) => q.copy(p).addScaledVector(camRight, o).project(camera).x);
+        const xs = [-0.75, 0.75].map((o) => q.copy(p).addScaledVector(camRight, o).project(homeCam).x);
         const lo = Math.min(...xs), hi = Math.max(...xs);
-        const ys = q.copy(p).project(camera).y, top = q.copy(p).setY(0.6).project(camera).y;
+        const ys = q.copy(p).project(homeCam).y, top = q.copy(p).setY(0.6).project(homeCam).y;
         const onScreen = lo > -0.8 && hi < 0.8 && ys > band.bot + 0.1 && top < band.top - 0.1;
         const clearOfWall = lo > wallMaxX + 0.02 || hi < wallMinX - 0.02;
         return onScreen && clearOfWall;
@@ -636,7 +699,7 @@
         for (let lat = -2.2; lat <= 2.2; lat += 0.2) {
           const p = wallOrigin.clone().addScaledVector(throwDir, d).addScaledVector(camRight, lat).setY(0.05);
           if (!ok(p)) continue;
-          const score = d * 0.5 - Math.abs(q.copy(p).project(camera).x) * 2;   // far away, but central
+          const score = d * 0.5 - Math.abs(q.copy(p).project(homeCam).x) * 2;   // far away, but central
           if (score > bestScore) { bestScore = score; best = p; }
         }
       return best || wallOrigin.clone().addScaledVector(camRight, 1.4).setY(0.05);
@@ -761,17 +824,18 @@
     stage.addEventListener("contextmenu", (e) => e.preventDefault());
     // mousedown (not pointerdown) so a right-click while the left button is held still registers
     stage.addEventListener("mousedown", (e) => {
-      if (e.button !== 2 || !catBody) return;
+      if (e.button !== 2 || !catBody || flight.k > 0) return;
       e.preventDefault();
       if (state === "held" || hitCat(e)) tossAtWall();
     });
 
     // Left button (or a finger) on the cat: pick it up
     stage.addEventListener("pointerdown", (e) => {
+      if (flight.k > 0) { if (e.button === 0) closeTrailer(); return; }   // (up above: anywhere but the video goes back down)
       if (e.button === 0 && grabGnome(e)) return;   // a gnome in front of the cat: him
       if (state === "held" || e.button !== 0 || !catBody) return;
       const hit = hitCat(e);
-      if (!hit) return;
+      if (!hit) { if (onReveal(e)) openTrailer(); return; }
       e.preventDefault();
       dismissPet();
       try { canvas.setPointerCapture(e.pointerId); } catch {}
@@ -804,7 +868,7 @@
           while (samples.length > 2 && now - samples[0].t > 90) samples.shift();
         }
       } else if (e.pointerType === "mouse" && state !== "held" && e.buttons === 0) {
-        canvas.style.cursor = heldGnome ? "grabbing" : hitCat(e) || gnomeUnder(e) ? "grab" : "default";
+        canvas.style.cursor = flight.k > 0 ? "default" : heldGnome ? "grabbing" : hitCat(e) || gnomeUnder(e) ? "grab" : onReveal(e) ? "pointer" : "default";
       }
     });
 
@@ -915,15 +979,107 @@
     document.fonts.ready.then(drawTitle).catch(() => {});
     for (const f of ['800 80px "Fraunces"', '400 16px "Inter"']) document.fonts.load(f).then(drawTitle).catch(() => {});
 
+    // ---------- click "VRWallpaper": up and over it, and the trailer fades in ----------
+    // The camera swings up on an arc till it's above the sign, looking down; the sign lifts clear of the wall and turns to
+    // face it all the way. Then the video (a plain link, over the page) fades in below the words. Back, Esc, or a click
+    // anywhere else brings the camera down again.
+    const TRAILER = {
+      video: "ImportantFiles/vrwallpaper.mp4",   // <- the video (16:9; till this file's there, a plain card shows in its place)
+      time: 1.8,                                 // the flight (s)
+      up: THREE.MathUtils.degToRad(80),          // how steeply it looks down (90: straight down)
+      lift: 0.4,                                 // how far over the top of the wall the sign comes to (m)
+      swing: 0.18,                               // how far out the arc bulges on the way
+    };
+    const trailerEl = document.getElementById("trailer"), trailerBack = document.getElementById("trailer-back");
+    const trailerVideo = trailerEl.querySelector("video");
+    const flight = { k: 0, open: false, pos: new THREE.Vector3(), q: new THREE.Quaternion() };   // (k: 0 at home, 1 above; pos, q: the camera's place up there)
+    const revealHome = reveal.position.clone();
+    const revealUp = new THREE.Vector3(revealHome.x, wallH + TRAILER.lift, revealHome.z);
+
+    function layoutTrailer() {   // the words, and the video under them, centred in the view (the title's faded out by then)
+      const vw = stage.clientWidth || 1, vh = stage.clientHeight || 1, hb = headerEl.getBoundingClientRect().bottom;
+      const top = 64, room = Math.max(vh - top - 24, 120);   // (clear of the Back button)
+      const wide = Math.min(vw * 0.9, room / 0.77, 1100), tall = (wide * 9) / 16;
+      const signPx = wide * 0.6, wordsPx = signPx * 0.28, gap = wide * 0.03;   // (the words are the middle 28% or so of the sign's plane)
+      const y = top + Math.max(0, (room - wordsPx - gap - tall) / 2);
+      Object.assign(trailerEl.style, { left: `${(vw - wide) / 2}px`, top: `${y + wordsPx + gap}px`, width: `${wide}px`, height: `${tall}px` });
+      // the camera, square on to the sign, just as far off as makes it that size, and shifted to put it that high in the view
+      const n = new THREE.Vector3(Math.sin(wallYaw) * Math.cos(TRAILER.up), Math.sin(TRAILER.up), Math.cos(wallYaw) * Math.cos(TRAILER.up));
+      flight.q.setFromRotationMatrix(new THREE.Matrix4().lookAt(n, new THREE.Vector3(), UP));
+      const perPx = revealW / signPx, D = (perPx * vh) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+      const above = (vh + hb) / 2 - (y + wordsPx / 2);   // (the view's middle is shifted down: see resize)
+      flight.pos.copy(revealUp).addScaledVector(n, D).addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(flight.q), -above * perPx);
+    }
+    const _s0 = new THREE.Spherical(), _s1 = new THREE.Spherical();
+    function placeCamera() {   // where it is along the way, and the sign with it
+      const k = flight.k, step = THREE.MathUtils.smoothstep;
+      title.material.opacity = 1 - step(k, 0, 0.3);   // (the page's title, out of the way of the sign)
+      if (k === 0) {
+        camera.position.copy(homeCam.position);
+        camera.quaternion.copy(homeCam.quaternion);
+        reveal.position.copy(revealHome);
+        reveal.quaternion.copy(wallQ);
+      } else {
+        layoutTrailer();
+        const e = THREE.MathUtils.smootherstep(k, 0, 1);
+        _s0.setFromVector3(_v.copy(homeCam.position).sub(revealUp));
+        _s1.setFromVector3(_v.copy(flight.pos).sub(revealUp));
+        const turn = Math.atan2(Math.sin(_s1.theta - _s0.theta), Math.cos(_s1.theta - _s0.theta));
+        _s0.theta += turn * e;
+        _s0.phi += (_s1.phi - _s0.phi) * e;
+        _s0.radius += (_s1.radius - _s0.radius) * e;
+        _s0.radius *= 1 + TRAILER.swing * Math.sin(Math.PI * e);
+        camera.position.setFromSpherical(_s0).add(revealUp);
+        camera.quaternion.slerpQuaternions(homeCam.quaternion, flight.q, e);
+        reveal.position.lerpVectors(revealHome, revealUp, step(k, 0, 0.5));
+        reveal.quaternion.slerpQuaternions(wallQ, camera.quaternion, step(k, 0, 0.35));   // (soon facing the camera, and then always)
+      }
+      camera.updateMatrixWorld();
+    }
+    function updateFlight(dt) {
+      const to = flight.open ? 1 : 0;
+      if (flight.k === to) return;
+      const by = reduceMotion ? 1 : dt / TRAILER.time;
+      flight.k = flight.open ? Math.min(1, flight.k + by) : Math.max(0, flight.k - by);
+      placeCamera();
+      if (flight.k === 1) {
+        trailerEl.classList.add("on");
+        trailerVideo.play().catch(() => {});
+      }
+    }
+    function openTrailer() {
+      flight.open = true;
+      trailerBack.classList.add("on");
+      canvas.style.cursor = "default";
+      if (!trailerVideo.getAttribute("src")) { trailerVideo.src = TRAILER.video; trailerVideo.preload = "auto"; trailerVideo.load(); }   // (fetched only once it's wanted)
+    }
+    function closeTrailer() {
+      if (!flight.open) return;
+      flight.open = false;
+      trailerEl.classList.remove("on");
+      trailerBack.classList.remove("on");
+      trailerVideo.pause();
+    }
+    trailerVideo.addEventListener("loadeddata", () => trailerEl.classList.add("has-video"));
+    trailerBack.addEventListener("click", closeTrailer);
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape") closeTrailer(); });
+    // Is the pointer on the words? Not if a brick still in the wall, or the arrow, is in front (loose bricks don't count)
+    function onReveal(e) {
+      aim(e);
+      const hit = raycaster.intersectObject(reveal, false)[0];
+      if (!hit || Math.abs(hit.uv.y - 0.5) > 0.2) return false;
+      const front = raycaster.intersectObjects([arrow, ...bricks.filter(inPlace).map((b) => b.mesh)], true)[0];
+      return !front || front.distance > hit.distance;
+    }
+
     // ---------- resize ----------
     function resize() {
       const w = stage.clientWidth, h = stage.clientHeight;
       renderer.setSize(w, h, false);
-      camera.aspect = w / h;
+      camera.aspect = homeCam.aspect = w / h;
       // the view's middle shifted down to the middle of the part below the title
       const hb = headerEl.getBoundingClientRect().bottom, fh = 0;
-      camera.setViewOffset(w, h, 0, -(hb - fh) / 2, w, h);
-      camera.updateProjectionMatrix();
+      for (const cam of [camera, homeCam]) cam.setViewOffset(w, h, 0, -(hb - fh) / 2, w, h);   // (updates the projection too)
       frame();
       drawTitle();
     }
@@ -936,22 +1092,22 @@
 
     // Keep a flying cat on screen: bounce off the left and right edges and the near/far limits
     function keepOnScreen() {
-      camera.updateMatrixWorld();
-      camPos.copy(catBody.position).applyMatrix4(camera.matrixWorldInverse);
-      camInv.copy(camera.quaternion).invert();
+      homeCam.updateMatrixWorld();
+      camPos.copy(catBody.position).applyMatrix4(homeCam.matrixWorldInverse);
+      camInv.copy(homeCam.quaternion).invert();
       camVel.copy(catBody.velocity).applyQuaternion(camInv);
       const DMIN = 1.3, DMAX = 13, E = 0.6;
       const d = -camPos.z;
-      const hh = d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-      const xLim = Math.max(hh * camera.aspect - wallR, 0.08);
+      const hh = d * Math.tan(THREE.MathUtils.degToRad(homeCam.fov / 2));
+      const xLim = Math.max(hh * homeCam.aspect - wallR, 0.08);
       let hit = false;
       if (camPos.x > xLim && camVel.x > 0) { camPos.x = xLim; camVel.x *= -E; hit = true; }
       if (camPos.x < -xLim && camVel.x < 0) { camPos.x = -xLim; camVel.x *= -E; hit = true; }
       if (d < DMIN && camVel.z > 0) { camPos.z = -DMIN; camVel.z *= -E; hit = true; }
       if (d > DMAX && camVel.z < 0) { camPos.z = -DMAX; camVel.z *= -E; hit = true; }
       if (hit) {
-        camPos.applyMatrix4(camera.matrixWorld);
-        camVel.applyQuaternion(camera.quaternion);
+        camPos.applyMatrix4(homeCam.matrixWorld);
+        camVel.applyQuaternion(homeCam.quaternion);
         catBody.position.set(camPos.x, camPos.y, camPos.z);
         catBody.velocity.set(camVel.x, camVel.y, camVel.z);
         catBody.angularVelocity.scale(-0.7, catBody.angularVelocity);
@@ -1080,7 +1236,8 @@
       gnomeModel.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
       const box = new THREE.Box3().setFromObject(gnomeModel);
       gnomeScale = GNOME_H / Math.max(box.max.y - box.min.y, 1e-3);
-    }, undefined, (err) => console.error(err));
+      loaded();
+    }, undefined, (err) => { console.error(err); loaded(); });
 
     function callCrew() {
       if (crewCalled) return;
@@ -1219,28 +1376,30 @@
     function turnTo(g, dt, yaw) { g.yaw += wrap(yaw - g.yaw) * (1 - Math.exp(-8 * dt)); return Math.abs(wrap(yaw - g.yaw)) < 0.15; }
     const faceWallYaw = () => yawFacing(-wallFront.x, -wallFront.z);
     function idleSpot() {   // somewhere in front of the wall, on screen
-      camera.updateMatrixWorld();
+      homeCam.updateMatrixWorld();
       for (let i = 0; i < 12; i++) {
         const p = fromWall((Math.random() - 0.5) * (wallW + 0.8), 0, 0.4 + Math.random() * 0.5);
-        if (Math.abs(_g1.copy(p).project(camera).x) < 0.85) return p;
+        if (Math.abs(_g1.copy(p).project(homeCam).x) < 0.85) return p;
       }
       return fromWall(0, 0, 0.6);
     }
     function offscreenSpot() {   // off the side of the screen, level with the wall
-      camera.updateMatrixWorld();
-      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).setY(0).normalize();
+      homeCam.updateMatrixWorld();
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(homeCam.quaternion).setY(0).normalize();
       const side = Math.random() < 0.5 ? -1 : 1;
       const base = fromWall((Math.random() - 0.5) * wallW, 0, 0.5 + Math.random() * 0.6);
       for (let k = 0; k < 15; k += 0.2) {
         const p = base.clone().addScaledVector(right, side * k);
-        if (Math.abs(_g1.copy(p).project(camera).x) > 1.12 && Math.abs(_g1.copy(p).setY(GNOME_H).project(camera).x) > 1.12) return p;
+        const off = (cam) => [0, GNOME_H].every((y) => Math.abs(_g1.copy(p).setY(y).project(cam).x) > 1.12);
+        if (off(homeCam) && (flight.k === 0 || off(camera))) return p;   // (and out of sight from above, if that's where you are)
       }
       return base.addScaledVector(right, side * 4);
     }
 
     const eyeWhiteGeo = new THREE.BoxGeometry(0.0047, 0.012, 0.012);   // (the model's eyes: 0.006 deep, 0.012 square)
     const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.5 });
-    function spawnGnome() {
+    const spareGnomes = [];   // (the first crew, made ready while the page loads: see warmUp)
+    function buildGnome() {
       const root = new THREE.Group();
       const model = cloneSkinned(gnomeModel);
       model.scale.setScalar(gnomeScale);
@@ -1261,6 +1420,10 @@
       const g = { root, model, hit, bones, state: "work", t: 0, yaw: 0, walk: 0, phase: Math.random() * 6, walking: false,
                   brick: null, path: [], body: null, foot: 0, leapT: -1, leapK: 0, leap: 0, landSq: 0, look: 0, carry: 0, flail: 0, air: 0, bend: 0, hop: 0, arms: 0, wait: 0 };
       hit.userData.g = g;
+      return g;
+    }
+    function spawnGnome() {
+      const g = spareGnomes.pop() || buildGnome(), root = g.root;
       root.position.copy(offscreenSpot());
       g.yaw = yawFacing(wallOrigin.x - root.position.x, wallOrigin.z - root.position.z);
       scene.add(root);
@@ -1467,6 +1630,7 @@
       dropBody(g);
       g.state = "gone";
       scene.remove(g.root);
+      g.model.traverse((o) => { if (o.isSkinnedMesh) o.skeleton.dispose(); });   // (his own bones' textures: the next man has his own)
       makeBlast(at);
       flash.position.copy(at).add(_g1.set(0, 0.3, 0));
       flashT = 0;
@@ -1511,20 +1675,20 @@
     // keep a flying gnome on screen, as the cat is: true if he hit an edge
     const _sp = new THREE.Vector3(), _sv = new THREE.Vector3(), _sq = new THREE.Quaternion();
     function bounceOffScreen(body, r) {
-      camera.updateMatrixWorld();
-      _sp.copy(body.position).applyMatrix4(camera.matrixWorldInverse);
-      _sq.copy(camera.quaternion).invert();
+      homeCam.updateMatrixWorld();
+      _sp.copy(body.position).applyMatrix4(homeCam.matrixWorldInverse);
+      _sq.copy(homeCam.quaternion).invert();
       _sv.copy(body.velocity).applyQuaternion(_sq);
-      const d = -_sp.z, hh = d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-      const xLim = Math.max(hh * camera.aspect - r, 0.08);
+      const d = -_sp.z, hh = d * Math.tan(THREE.MathUtils.degToRad(homeCam.fov / 2));
+      const xLim = Math.max(hh * homeCam.aspect - r, 0.08);
       let hit = false;
       if (_sp.x > xLim && _sv.x > 0) { _sp.x = xLim; _sv.x *= -0.6; hit = true; }
       if (_sp.x < -xLim && _sv.x < 0) { _sp.x = -xLim; _sv.x *= -0.6; hit = true; }
       if (d < 1.3 && _sv.z > 0) { _sp.z = -1.3; _sv.z *= -0.6; hit = true; }
       if (d > 13 && _sv.z < 0) { _sp.z = -13; _sv.z *= -0.6; hit = true; }
       if (hit) {
-        _sp.applyMatrix4(camera.matrixWorld);
-        _sv.applyQuaternion(camera.quaternion);
+        _sp.applyMatrix4(homeCam.matrixWorld);
+        _sv.applyQuaternion(homeCam.quaternion);
         body.position.set(_sp.x, _sp.y, _sp.z);
         body.velocity.set(_sv.x, _sv.y, _sv.z);
       }
@@ -1654,7 +1818,9 @@
         const a = (i / n) * Math.PI * 2 + Math.random() * 0.6;
         const m = new THREE.Mesh(dustGeo, new THREE.MeshBasicMaterial({ color: "#f1dccb", transparent: true, opacity: 0.7, depthWrite: false }));
         m.position.set(x, y + 0.015, z);
-        dusts.push({ m, t: 0, size: 0.022 + Math.random() * 0.012,
+        const size = 0.022 + Math.random() * 0.012;
+        m.scale.setScalar(size * 0.5);   // (its size from the start: it's drawn once before updateDust first gets to it, and the sphere is 1 m in radius)
+        dusts.push({ m, t: 0, size,
                      v: new THREE.Vector3(Math.cos(a), 0.25, Math.sin(a)).multiplyScalar(0.3 + Math.random() * 0.25) });
         scene.add(m);
       }
@@ -1938,7 +2104,7 @@
           if (b.out || b.body.velocity.lengthSquared() < 4) b.flung = false;
           else bounceOffScreen(b.body, 0.1);
         }
-      if (crewCalled && gnomeModel) {
+      if (crewCalled && gnomeModel && warmed) {
         spawnIn -= dt;
         if (spawnIn <= 0 && gnomes.length < GNOME_CREW) { spawnGnome(); spawnIn = 0.8; }
       }
@@ -2011,6 +2177,49 @@
       }
     }
 
+    // ---------- warming up: everything that turns up later, drawn once while the page is still loading ----------
+    // The first time the graphics card draws a new kind of thing, it stops to compile its shaders and take in its textures: a
+    // stutter, just as the first gnome walks in (or goes off). So the first crew, a blast, its embers and a puff of dust
+    // are all drawn once behind the loading text, then put away. (Their materials aren't disposed of: that'd throw the
+    // compiled shaders away with them.)
+    let toLoad = 2, warmed = false;   // (the cat and the gnome)
+    function loaded() { if (--toLoad === 0) warmUp(); }
+    async function warmUp() {
+      const show = new THREE.Group();
+      const whites = [];
+      try {
+        // (one of the sign's shards, first: drawn straight after the cat's, the gnomes' shadows would borrow its shader, and
+        // theirs still be left to compile later)
+        const shard = new THREE.Mesh(shardGeo, arrowRim.material);
+        shard.castShadow = true;
+        show.add(shard);
+        if (gnomeModel)
+          for (let i = 0; i < GNOME_CREW; i++) {
+            const g = buildGnome();
+            for (const e of Object.values(g.bones)) if (e.white) { e.white.visible = true; whites.push(e.white); }
+            spareGnomes.push(g);
+            show.add(g.root);
+          }
+        makeBlast(new THREE.Vector3());
+        show.add(blasts.pop().grp);
+        dust(0, 0, 0, 1);
+        show.add(dusts.pop().m);
+        for (const m of emberMats) show.add(new THREE.Mesh(emberGeo, m));
+        show.traverse((o) => { o.frustumCulled = false; });
+        await renderer.compileAsync(show, camera, scene);   // (in the background, where the browser can)
+        scene.add(show);
+        renderer.render(scene, camera);                     // (the shadows' shaders and the textures too; the next line draws over it)
+      } catch (err) {
+        console.error(err);
+      }
+      scene.remove(show);
+      for (const w of whites) w.visible = false;
+      for (const g of spareGnomes) show.remove(g.root);
+      renderer.render(scene, camera);
+      warmed = true;
+      if (cat) loadingEl.classList.add("hidden");
+    }
+
     // ---------- loop ----------
     const clock = new THREE.Clock();
     let damageTimer = 0;
@@ -2018,6 +2227,7 @@
       const dt = Math.min(clock.getDelta(), 0.05);
       const t = clock.elapsedTime;
 
+      updateFlight(dt);
       updateCat(dt, t);
       world.step(1 / 240, dt, 16);   // small steps so a fast cat can't skip through bricks
       if (state === "flying") keepOnScreen();
