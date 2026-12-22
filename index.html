@@ -824,14 +824,14 @@
     stage.addEventListener("contextmenu", (e) => e.preventDefault());
     // mousedown (not pointerdown) so a right-click while the left button is held still registers
     stage.addEventListener("mousedown", (e) => {
-      if (e.button !== 2 || !catBody || flight.k > 0) return;
+      if (e.button !== 2 || !catBody || upThere()) return;
       e.preventDefault();
       if (state === "held" || hitCat(e)) tossAtWall();
     });
 
     // Left button (or a finger) on the cat: pick it up
     stage.addEventListener("pointerdown", (e) => {
-      if (flight.k > 0) { if (e.button === 0) closeTrailer(); return; }   // (up above: anywhere but the video goes back down)
+      if (upThere()) { if (e.button === 0) closeTrailer(); return; }   // (up above: anywhere but the video goes back down)
       if (e.button === 0 && grabGnome(e)) return;   // a gnome in front of the cat: him
       if (state === "held" || e.button !== 0 || !catBody) return;
       const hit = hitCat(e);
@@ -868,7 +868,7 @@
           while (samples.length > 2 && now - samples[0].t > 90) samples.shift();
         }
       } else if (e.pointerType === "mouse" && state !== "held" && e.buttons === 0) {
-        canvas.style.cursor = flight.k > 0 ? "default" : heldGnome ? "grabbing" : hitCat(e) || gnomeUnder(e) ? "grab" : onReveal(e) ? "pointer" : "default";
+        canvas.style.cursor = upThere() ? "default" : heldGnome ? "grabbing" : hitCat(e) || gnomeUnder(e) ? "grab" : onReveal(e) ? "pointer" : "default";
       }
     });
 
@@ -980,19 +980,21 @@
     for (const f of ['800 80px "Fraunces"', '400 16px "Inter"']) document.fonts.load(f).then(drawTitle).catch(() => {});
 
     // ---------- click "VRWallpaper": up and over it, and the trailer fades in ----------
-    // The camera swings up on an arc till it's above the sign, looking down; the sign lifts clear of the wall and turns to
-    // face it all the way. Then the video (a plain link, over the page) fades in below the words. Back, Esc, or a click
+    // The camera rises over the sign, looking down; the sign lifts clear of the wall and turns to face it all the way. Made
+    // easy on the stomach: the sign's what's held still (it glides straight to its place on the screen, growing evenly, and
+    // the scene tips gently round it), the turn is no more than it need be, and the scene behind pales, most of
+    // all at the edges of the view, where movement is what makes you queasy. Then the video (a plain link, over the page) fades in below the words. Back, Esc, or a click
     // anywhere else brings the camera down again.
     const TRAILER = {
       video: "ImportantFiles/vrwallpaper.mp4",   // <- the video (16:9; till this file's there, a plain card shows in its place)
-      time: 1.8,                                 // the flight (s)
-      up: THREE.MathUtils.degToRad(80),          // how steeply it looks down (90: straight down)
+      speed: 3.6,                                // how briskly it leans in and settles (a damped spring: off quickly, a long soft landing, never past it)
+      up: THREE.MathUtils.degToRad(45),          // how steeply it looks down (90: straight down; the steeper, the more the view has to turn)
       lift: 0.4,                                 // how far over the top of the wall the sign comes to (m)
-      swing: 0.18,                               // how far out the arc bulges on the way
+      haze: 0.6,                                 // how far the scene behind pales (0: not at all; 1: gone)
     };
     const trailerEl = document.getElementById("trailer"), trailerBack = document.getElementById("trailer-back");
     const trailerVideo = trailerEl.querySelector("video");
-    const flight = { k: 0, open: false, pos: new THREE.Vector3(), q: new THREE.Quaternion() };   // (k: 0 at home, 1 above; pos, q: the camera's place up there)
+    const flight = { k: 0, v: 0, open: false, pos: new THREE.Vector3(), q: new THREE.Quaternion() };   // (k: 0 at home, 1 above; v: how fast it's going; pos, q: the camera's place up there)
     const revealHome = reveal.position.clone();
     const revealUp = new THREE.Vector3(revealHome.x, wallH + TRAILER.lift, revealHome.z);
 
@@ -1010,7 +1012,23 @@
       const above = (vh + hb) / 2 - (y + wordsPx / 2);   // (the view's middle is shifted down: see resize)
       flight.pos.copy(revealUp).addScaledVector(n, D).addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(flight.q), -above * perPx);
     }
-    const _s0 = new THREE.Spherical(), _s1 = new THREE.Spherical();
+    // the haze: the page's own colour, over the whole view, behind the sign
+    const haze = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      uniforms: { color: { value: new THREE.Color("#ffe8d6") }, amount: { value: 0 } },
+      vertexShader: "varying vec2 at; void main() { at = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }",
+      fragmentShader: `uniform vec3 color; uniform float amount; varying vec2 at;
+        void main() {
+          gl_FragColor = vec4(color, amount * mix(0.85, 1.4, smoothstep(0.3, 1.2, length(at))));
+          gl_FragColor.a = min(gl_FragColor.a, 1.0);
+          #include <colorspace_fragment>
+        }`,
+      transparent: true, depthTest: false, depthWrite: false,
+    }));
+    haze.frustumCulled = false;
+    haze.renderOrder = 900;   // (over the whole scene; the sign, over it: see placeCamera)
+    haze.visible = false;
+    scene.add(haze);
+    const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _fromQ = new THREE.Quaternion();
     function placeCamera() {   // where it is along the way, and the sign with it
       const k = flight.k, step = THREE.MathUtils.smoothstep;
       title.material.opacity = 1 - step(k, 0, 0.3);   // (the page's title, out of the way of the sign)
@@ -1021,32 +1039,38 @@
         reveal.quaternion.copy(wallQ);
       } else {
         layoutTrailer();
-        const e = THREE.MathUtils.smootherstep(k, 0, 1);
-        _s0.setFromVector3(_v.copy(homeCam.position).sub(revealUp));
-        _s1.setFromVector3(_v.copy(flight.pos).sub(revealUp));
-        const turn = Math.atan2(Math.sin(_s1.theta - _s0.theta), Math.cos(_s1.theta - _s0.theta));
-        _s0.theta += turn * e;
-        _s0.phi += (_s1.phi - _s0.phi) * e;
-        _s0.radius += (_s1.radius - _s0.radius) * e;
-        _s0.radius *= 1 + TRAILER.swing * Math.sin(Math.PI * e);
-        camera.position.setFromSpherical(_s0).add(revealUp);
+        const e = k;   // (the easing's in updateFlight)
         camera.quaternion.slerpQuaternions(homeCam.quaternion, flight.q, e);
-        reveal.position.lerpVectors(revealHome, revealUp, step(k, 0, 0.5));
-        reveal.quaternion.slerpQuaternions(wallQ, camera.quaternion, step(k, 0, 0.35));   // (soon facing the camera, and then always)
+        reveal.position.lerpVectors(revealHome, revealUp, e);
+        // where the sign is as each end's camera sees it (across, up, and how far off); part way from one to the other; and
+        // the camera, wherever it has to be to see it there
+        _a.copy(revealHome).sub(homeCam.position).applyQuaternion(_fromQ.copy(homeCam.quaternion).invert());
+        _b.copy(revealUp).sub(flight.pos).applyQuaternion(_fromQ.copy(flight.q).invert());
+        const far = Math.exp(THREE.MathUtils.lerp(Math.log(-_a.z), Math.log(-_b.z), e));
+        _a.set(THREE.MathUtils.lerp(_a.x / -_a.z, _b.x / -_b.z, e) * far, THREE.MathUtils.lerp(_a.y / -_a.z, _b.y / -_b.z, e) * far, -far);
+        camera.position.copy(reveal.position).sub(_a.applyQuaternion(camera.quaternion));
+        reveal.quaternion.slerpQuaternions(wallQ, camera.quaternion, step(k, 0, 0.5));   // (soon facing the camera, and then always)
       }
+      haze.visible = k > 0;
+      haze.material.uniforms.amount.value = TRAILER.haze * step(k, 0, 0.45);
+      reveal.renderOrder = k > 0 ? 901 : 0;
       camera.updateMatrixWorld();
     }
     function updateFlight(dt) {
       const to = flight.open ? 1 : 0;
       if (flight.k === to) return;
-      const by = reduceMotion ? 1 : dt / TRAILER.time;
-      flight.k = flight.open ? Math.min(1, flight.k + by) : Math.max(0, flight.k - by);
+      // a critically damped spring (worked out exactly, so it's the same at any frame rate): called back part way, it just turns
+      const w = TRAILER.speed, x = flight.k - to, j = (flight.v + w * x) * dt, ex = Math.exp(-w * dt);
+      flight.k = to + (x + j) * ex;
+      flight.v = (flight.v - w * j) * ex;
+      if (reduceMotion || Math.abs(flight.k - to) < 0.001) { flight.k = to; flight.v = 0; }
       placeCamera();
-      if (flight.k === 1) {
+      if (flight.open && flight.k > 0.9 && !trailerEl.classList.contains("on")) {   // (fading in as the camera settles)
         trailerEl.classList.add("on");
         trailerVideo.play().catch(() => {});
       }
     }
+    const upThere = () => flight.open || flight.k > 0.05;   // (as good as home again: you can pick things up)
     function openTrailer() {
       flight.open = true;
       trailerBack.classList.add("on");
@@ -2206,6 +2230,7 @@
         show.add(dusts.pop().m);
         for (const m of emberMats) show.add(new THREE.Mesh(emberGeo, m));
         show.traverse((o) => { o.frustumCulled = false; });
+        haze.visible = true;
         await renderer.compileAsync(show, camera, scene);   // (in the background, where the browser can)
         scene.add(show);
         renderer.render(scene, camera);                     // (the shadows' shaders and the textures too; the next line draws over it)
@@ -2213,6 +2238,7 @@
         console.error(err);
       }
       scene.remove(show);
+      haze.visible = flight.k > 0;
       for (const w of whites) w.visible = false;
       for (const g of spareGnomes) show.remove(g.root);
       renderer.render(scene, camera);
@@ -2265,8 +2291,8 @@
       updateEffects(dt);
       updateBlasts(dt);
       updatePet(dt, t);
-      // a blast shakes the view a moment
-      const shakeBy = reduceMotion ? 0 : shake * 0.05;
+      // a blast shakes the view a moment (not while you're up over the sign)
+      const shakeBy = reduceMotion || flight.k > 0 ? 0 : shake * 0.05;
       shake *= Math.exp(-3.5 * dt);
       const camWas = camera.position.clone();
       if (shakeBy > 1e-4) {
